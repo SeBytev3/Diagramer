@@ -37,7 +37,7 @@ const AMBER_DARK: Pal = Pal {
 const SKY_LIGHT: Pal = Pal {
     bar: c(214, 226, 240), panel: c(246, 248, 251), ribbon: c(252, 253, 255), card: c(255, 255, 255), line: c(204, 213, 224), text: c(30, 38, 50), soft: c(92, 104, 120),
     accent: c(32, 97, 159), tint: c(205, 226, 247), hover: c(228, 237, 247), canvas: c(255, 255, 255), grid: c(222, 228, 236),
-    bar_text: c(28, 44, 66), bar_hover: c(190, 209, 231), tabs: c(232, 239, 248), cap: c(222, 232, 244), primary: c(32, 97, 159), pick: c(32, 97, 159), tile: c(255, 255, 255), mono: false,
+    bar_text: c(28, 44, 66), bar_hover: c(190, 209, 231), tabs: c(232, 239, 248), cap: c(222, 232, 244), primary: c(32, 97, 159), pick: c(32, 97, 159), tile: c(142, 192, 242), mono: false,
 };
 const SKY_DARK: Pal = Pal {
     bar: c(22, 27, 34), panel: c(37, 42, 50), ribbon: c(44, 50, 59), card: c(28, 32, 39), line: c(66, 75, 88), text: c(230, 235, 242), soft: c(160, 171, 186),

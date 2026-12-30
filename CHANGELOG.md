@@ -13,6 +13,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 - El botón de modo muestra el que está activo: sol y «Modo claro», o luna y «Modo oscuro».
 - Los colores Ámbar y Cielo ya no imponen una distribución.
+- En Cielo claro, la araña del encabezado va sobre un fondo azul en lugar de blanco.
 
 ## [1.0.0] - 2026-12-30
 
