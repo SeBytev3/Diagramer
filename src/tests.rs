@@ -318,11 +318,12 @@ fn mouse_drag_from_toolbox_and_quick_link() {
 #[test]
 fn every_view_and_dialog_draws() { draws_all(0) }
 #[test]
-fn every_view_and_dialog_draws_in_the_other_style() { draws_all(1) }
+fn every_view_and_dialog_draws_in_the_wide_layout() { draws_all(1) }
 fn draws_all(style: usize) {
     let mut u = Ui::new();
     let ctx = u.ctx.clone();
-    u.app.run(&ctx, Act::Style(style));
+    u.app.run(&ctx, Act::Style(style * 2));
+    u.app.run(&ctx, Act::Arrangement(style));
     let ds: Vec<Id> = u.app.m.diagrams.keys().copied().collect();
     for d in ds { u.app.open(Tab::Diagram(d)); u.go(vec![]); u.go(vec![]) }
     for t in crate::app::TABS.iter().map(|t| t.0) { u.app.open(t); u.go(vec![]); u.go(vec![]) }
@@ -781,27 +782,43 @@ fn assistant_settings_keep_the_rest() {
     std::fs::remove_dir_all(&d).unwrap();
 }
 #[test]
-fn style_and_dark_mode_change_from_the_ribbon() {
+fn color_mode_and_layout_change_from_the_ribbon() {
     let mut u = Ui::new();
-    let fill = |u: &Ui| u.ctx.global_style().visuals.panel_fill;
-    assert_eq!((u.app.cfg.style, u.app.cfg.dark), (0, false), "se empieza con el estilo de la versión 1.0");
-    let mut seen = vec![fill(&u)];
+    let state = |u: &Ui| (u.app.cfg.style, u.app.cfg.dark, u.app.layout());
+    assert_eq!(state(&u), (0, false, 0), "se empieza como la versión 1.0");
     let black = u.app.logo();
-    for (b, want) in [("Modo oscuro", (0, true)), ("Cielo", (1, true)), ("Modo oscuro", (1, false)), ("Ámbar", (0, false))] {
+    let mut seen = std::collections::HashSet::new();
+    let steps = [("Modo claro", (0, true, 0)), ("Cielo", (1, true, 0)), ("Modo oscuro", (1, false, 0)), ("Amplia", (1, false, 1)), ("Jade", (2, false, 1)), ("Modo claro", (2, true, 1)), ("Compacta", (2, true, 0)), ("Ámbar", (0, true, 0)), ("Modo oscuro", (0, false, 0))];
+    for (b, want) in steps {
         let p = u.find(b);
         u.click(p);
-        assert_eq!((u.app.cfg.style, u.app.cfg.dark), want, "{b}");
+        assert_eq!(state(&u), want, "{b}");
         assert_eq!(u.app.logo() != black, want.1, "la araña cambia solo en modo oscuro");
-        seen.push(fill(&u));
+        seen.insert(format!("{:?}", u.ctx.global_style().visuals.panel_fill));
     }
-    assert_eq!(seen[0], seen[4]);
-    assert!((0..4).all(|i| (0..i).all(|j| seen[i] != seen[j])), "cuatro aspectos distintos");
-    // Una configuración guardada antes de que hubiera estilos sigue sirviendo.
-    let c: crate::app::Config = serde_json::from_str(r#"{"dark":true,"perspective":9}"#).unwrap();
-    assert_eq!((c.style, c.dark), (0, true));
+    assert_eq!(seen.len(), 6, "tres colores, claro y oscuro");
 }
 #[test]
-fn amber_bar_fits_in_a_narrow_window() {
+fn mode_button_shows_the_active_mode() {
+    let mut u = Ui::new();
+    for dark in [false, true, false] {
+        for tab in [0, 9] {
+            let g = u.app.groups(tab);
+            let b = g.iter().flat_map(|g| &g.1).find(|b| b.act == Act::Theme).unwrap();
+            assert_eq!((b.icon, b.label), if dark { ("moon", "Modo oscuro") } else { ("sun", "Modo claro") });
+        }
+        let ctx = u.ctx.clone();
+        u.app.run(&ctx, Act::Theme);
+        u.go(vec![]);
+    }
+}
+#[test]
+fn settings_from_version_1_0_keep_working() {
+    let c: crate::app::Config = serde_json::from_str(r#"{"dark":true,"perspective":9}"#).unwrap();
+    assert_eq!((c.style, c.dark, c.layout), (0, true, None));
+}
+#[test]
+fn compact_bar_fits_in_a_narrow_window() {
     let mut u = Ui::new();
     for w in [1440.0, 1100.0, 900.0] {
         u.w = w;

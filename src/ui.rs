@@ -11,39 +11,57 @@ pub struct Pal {
     pub bar_text: Color32, pub bar_hover: Color32, pub tabs: Color32, pub cap: Color32,
     /// Fondo de los botones principales (con texto blanco) y marca de lo elegido en el lienzo.
     pub primary: Color32, pub pick: Color32,
-    /// Ámbar: pestañas dentro de la barra oscura, iconos de un color y paneles sin franja.
-    pub amber: bool,
+    /// Fondo de la araña negra en el encabezado.
+    pub tile: Color32,
+    /// Iconos de la cinta de un solo color.
+    pub mono: bool,
 }
-/// Los estilos que se pueden elegir: nombre, icono y descripción.
-pub const STYLES: [(&str, &str, &str); 2] = [("Ámbar", "sun", "Estilo de la versión 1.0: barra oscura, tonos crema y naranja"), ("Cielo", "cloud", "Estilo azul claro con iconos de colores y franjas en los paneles")];
+/// Los colores que se pueden elegir: nombre, icono y descripción.
+pub const STYLES: [(&str, &str, &str); 3] = [("Ámbar", "honey-pot", "Color: tonos crema y naranja"), ("Cielo", "cloud", "Color: azul claro con iconos de colores"), ("Jade", "leaf", "Color: verdes suaves con iconos de colores")];
+/// Las distribuciones de la ventana: nombre, icono y descripción.
+pub const LAYOUTS: [(&str, &str, &str); 2] = [("Compacta", "browser", "Distribución: guardar, deshacer y las pestañas en una sola fila"), ("Amplia", "table-rows", "Distribución: accesos rápidos arriba, pestañas debajo y título en cada panel")];
+/// Anota la distribución elegida para los controles que solo reciben la ventana.
+pub fn set_layout(ctx: &egui::Context, i: usize) { ctx.data_mut(|d| d.insert_temp(egui::Id::unique("distribución"), i)); }
+pub fn compact(ui: &Ui) -> bool { ui.data(|d| d.get_temp::<usize>(egui::Id::unique("distribución"))).unwrap_or(0) == 0 }
 const fn c(r: u8, g: u8, b: u8) -> Color32 { Color32::from_rgb(r, g, b) }
 const AMBER_LIGHT: Pal = Pal {
     bar: c(38, 38, 42), panel: c(246, 244, 239), ribbon: c(252, 251, 248), card: c(255, 255, 255), line: c(221, 216, 205), text: c(38, 38, 42), soft: c(112, 107, 99),
     accent: c(176, 98, 20), tint: c(250, 232, 208), hover: c(238, 233, 222), canvas: c(255, 255, 255), grid: c(228, 224, 215),
-    bar_text: c(250, 246, 238), bar_hover: c(66, 66, 71), tabs: c(246, 244, 239), cap: c(246, 244, 239), primary: c(160, 88, 16), pick: c(196, 116, 28), amber: true,
+    bar_text: c(250, 246, 238), bar_hover: c(66, 66, 71), tabs: c(238, 234, 225), cap: c(235, 229, 217), primary: c(160, 88, 16), pick: c(196, 116, 28), tile: c(236, 224, 202), mono: true,
 };
 const AMBER_DARK: Pal = Pal {
     bar: c(24, 24, 27), panel: c(42, 42, 46), ribbon: c(50, 50, 55), card: c(34, 34, 38), line: c(72, 71, 74), text: c(238, 234, 226), soft: c(170, 164, 154),
     accent: c(236, 162, 84), tint: c(92, 66, 38), hover: c(64, 63, 67), canvas: c(233, 230, 223), grid: c(210, 205, 195),
-    bar_text: c(250, 246, 238), bar_hover: c(54, 54, 59), tabs: c(42, 42, 46), cap: c(42, 42, 46), primary: c(160, 88, 16), pick: c(196, 116, 28), amber: true,
+    bar_text: c(250, 246, 238), bar_hover: c(54, 54, 59), tabs: c(35, 35, 39), cap: c(56, 55, 59), primary: c(160, 88, 16), pick: c(196, 116, 28), tile: c(236, 224, 202), mono: true,
 };
 const SKY_LIGHT: Pal = Pal {
     bar: c(214, 226, 240), panel: c(246, 248, 251), ribbon: c(252, 253, 255), card: c(255, 255, 255), line: c(204, 213, 224), text: c(30, 38, 50), soft: c(92, 104, 120),
     accent: c(32, 97, 159), tint: c(205, 226, 247), hover: c(228, 237, 247), canvas: c(255, 255, 255), grid: c(222, 228, 236),
-    bar_text: c(28, 44, 66), bar_hover: c(190, 209, 231), tabs: c(232, 239, 248), cap: c(222, 232, 244), primary: c(32, 97, 159), pick: c(32, 97, 159), amber: false,
+    bar_text: c(28, 44, 66), bar_hover: c(190, 209, 231), tabs: c(232, 239, 248), cap: c(222, 232, 244), primary: c(32, 97, 159), pick: c(32, 97, 159), tile: c(255, 255, 255), mono: false,
 };
 const SKY_DARK: Pal = Pal {
     bar: c(22, 27, 34), panel: c(37, 42, 50), ribbon: c(44, 50, 59), card: c(28, 32, 39), line: c(66, 75, 88), text: c(230, 235, 242), soft: c(160, 171, 186),
     accent: c(116, 178, 240), tint: c(38, 74, 112), hover: c(55, 64, 77), canvas: c(228, 232, 238), grid: c(202, 209, 219),
-    bar_text: c(226, 232, 240), bar_hover: c(48, 58, 72), tabs: c(31, 37, 45), cap: c(50, 59, 72), primary: c(32, 97, 159), pick: c(32, 97, 159), amber: false,
+    bar_text: c(226, 232, 240), bar_hover: c(48, 58, 72), tabs: c(31, 37, 45), cap: c(50, 59, 72), primary: c(32, 97, 159), pick: c(32, 97, 159), tile: c(255, 255, 255), mono: false,
+};
+const JADE_LIGHT: Pal = Pal {
+    bar: c(22, 72, 60), panel: c(243, 248, 245), ribbon: c(251, 253, 252), card: c(255, 255, 255), line: c(203, 219, 211), text: c(26, 40, 35), soft: c(86, 104, 96),
+    accent: c(14, 108, 82), tint: c(202, 234, 220), hover: c(226, 240, 234), canvas: c(255, 255, 255), grid: c(218, 229, 223),
+    bar_text: c(238, 249, 244), bar_hover: c(46, 100, 86), tabs: c(231, 241, 236), cap: c(217, 233, 225), primary: c(14, 108, 82), pick: c(16, 124, 94), tile: c(228, 243, 235), mono: false,
+};
+const JADE_DARK: Pal = Pal {
+    bar: c(16, 26, 23), panel: c(33, 43, 40), ribbon: c(40, 52, 48), card: c(24, 32, 30), line: c(61, 78, 72), text: c(228, 238, 233), soft: c(156, 176, 167),
+    accent: c(108, 210, 170), tint: c(28, 82, 65), hover: c(50, 64, 59), canvas: c(226, 234, 230), grid: c(200, 212, 206),
+    bar_text: c(228, 242, 235), bar_hover: c(40, 58, 52), tabs: c(28, 37, 34), cap: c(46, 60, 55), primary: c(16, 110, 84), pick: c(16, 118, 90), tile: c(228, 243, 235), mono: false,
 };
 fn palette(style: usize, dark: bool) -> Pal {
-    match (style, dark) { (0, false) => AMBER_LIGHT, (0, true) => AMBER_DARK, (_, false) => SKY_LIGHT, _ => SKY_DARK }
+    let (light, night) = [(AMBER_LIGHT, AMBER_DARK), (SKY_LIGHT, SKY_DARK), (JADE_LIGHT, JADE_DARK)][style.min(2)];
+    if dark { night } else { light }
 }
 /// Colores en uso; se reconocen por el fondo de los paneles.
 pub fn pal(ui: &Ui) -> Pal {
     let v = ui.visuals();
-    if v.panel_fill == palette(1, v.dark_mode).panel { palette(1, v.dark_mode) } else { palette(0, v.dark_mode) }
+    (1..STYLES.len()).map(|i| palette(i, v.dark_mode)).find(|p| p.panel == v.panel_fill).unwrap_or(palette(0, v.dark_mode))
 }
 
 pub fn install_fonts(ctx: &egui::Context) {
@@ -129,15 +147,16 @@ pub fn mark(_ui: &Ui, _name: &str, _r: Rect) {
 }
 /// Color del icono según lo que representa, para distinguir las órdenes de un vistazo.
 fn hue(icon: &str, p: &Pal, on: bool) -> Color32 {
-    if p.amber { return if on { p.accent } else { p.text } }
+    if p.mono { return if on { p.accent } else { p.text } }
     let has = |v: &[&str]| v.iter().any(|x| icon.starts_with(x));
     let (r, g, b) = if has(&["trash", "stop", "file-pdf", "flag", "scissors", "bug"]) { (196, 64, 52) }
-        else if has(&["play", "circle-check", "forward", "flask", "file-csv", "file-spread", "list-check", "file-plus", "plus", "pause"]) { (46, 134, 78) }
-        else if has(&["folder", "star", "lightbulb", "palette", "paste", "tags", "house", "hammer", "toolbox", "lock"]) { (206, 134, 22) }
+        else if has(&["play", "circle-check", "forward", "flask", "file-csv", "file-spread", "list-check", "file-plus", "plus", "pause", "leaf"]) { (46, 134, 78) }
+        else if has(&["folder", "star", "lightbulb", "palette", "paste", "tags", "house", "hammer", "toolbox", "lock", "sun", "honey"]) { (206, 134, 22) }
         else if has(&["robot", "puzzle", "wand", "scroll", "brackets", "function", "calculator", "scale", "hashtag", "terminal", "moon"]) { (124, 84, 178) }
         else if has(&["database", "table", "plug", "file-xml", "sitemap", "route", "chart", "stopwatch", "square-kanban", "calendar"]) { (20, 134, 142) }
-        else { (32, 102, 172) };
-    if p.panel == SKY_DARK.panel { Color32::from_rgb(r + (255 - r) / 2, g + (255 - g) / 2, b + (255 - b) / 2) } else { Color32::from_rgb(r, g, b) }
+        else { return p.accent };
+    // En oscuro el texto es claro y los iconos se aclaran con él.
+    if p.text.r() > 128 { Color32::from_rgb(r + (255 - r) / 2, g + (255 - g) / 2, b + (255 - b) / 2) } else { Color32::from_rgb(r, g, b) }
 }
 /// Botón bajo de la cinta: icono y texto en una línea.
 pub fn small_button(ui: &mut Ui, icon: &str, label: &str, tip: &str, on: bool, enabled: bool) -> bool {
@@ -157,13 +176,14 @@ pub fn small_button(ui: &mut Ui, icon: &str, label: &str, tip: &str, on: bool, e
 /// Franja con el nombre de un panel. Devuelve verdadero si se pidió cerrarlo.
 pub fn caption(ui: &mut Ui, title: &str) -> bool {
     let p = pal(ui);
-    // En Ámbar estos dos paneles empiezan por sus pestañas; se ocultan desde la cinta.
-    if p.amber && matches!(title, "Propiedades" | "Salida") { ui.add_space(6.0); return false }
-    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), if p.amber { 27.0 } else { 24.0 }), Sense::hover());
+    let compact = compact(ui);
+    // En la distribución compacta estos dos paneles empiezan por sus pestañas; se ocultan desde la cinta.
+    if compact && matches!(title, "Propiedades" | "Salida") { ui.add_space(6.0); return false }
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), if compact { 27.0 } else { 24.0 }), Sense::hover());
     let r = r.expand2(vec2(8.0, 0.0));
     let pt = ui.painter().with_clip_rect(r);
-    pt.rect_filled(r, 0, p.cap);
-    pt.text(r.left_center() + vec2(9.0, 0.0), Align2::LEFT_CENTER, title, bold(12.5), if p.amber { p.soft } else { p.text });
+    if !compact { pt.rect_filled(r, 0, p.cap); }
+    pt.text(r.left_center() + vec2(9.0, 0.0), Align2::LEFT_CENTER, title, bold(12.5), if compact { p.soft } else { p.text });
     let x = Rect::from_center_size(pos2(r.right() - 14.0, r.center().y), Vec2::splat(18.0));
     let resp = ui.interact(x, ui.scope_id().with(("cerrar-panel", title)), Sense::click());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Cerrar {title}")));
@@ -190,7 +210,7 @@ pub fn ribbon_button(ui: &mut Ui, icon: &str, label: &str, tip: &str, on: bool, 
         pt.rect_filled(r, 4, if on || resp.is_pointer_button_down_on() { p.tint } else { p.hover });
     }
     let col = if enabled { p.text } else { p.soft.gamma_multiply(0.55) };
-    crate::ui::icon(pt, pos2(r.center().x, r.top() + 19.0), &format!("duo-{icon}"), if p.amber { 21.0 } else { 24.0 }, if enabled { hue(icon, &p, on) } else { col });
+    crate::ui::icon(pt, pos2(r.center().x, r.top() + 19.0), &format!("duo-{icon}"), if p.mono { 21.0 } else { 24.0 }, if enabled { hue(icon, &p, on) } else { col });
     for (i, l) in lines.iter().enumerate() {
         pt.text(pos2(r.center().x, r.top() + 43.0 + i as f32 * 14.0), Align2::CENTER_CENTER, l, font.clone(), col);
     }

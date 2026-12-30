@@ -37,7 +37,7 @@ pub enum Act {
     Reverse, SetRoute(Route), Straighten, HideConn, ShowConns, Layout(Arrange), Fit, Align(u8), Distribute(bool), SameSize, AddAt(String), Color(Option<[u8; 3]>),
     ExportPng, ExportSvg, CopyImage, ExportXmi, ImportXmi, ExportCsv, ImportCsv, Report, ImportCode, ImportSql, ToTables, Validate, SimStart, SimStep, SimAuto, SimStop,
     TogglePanel(u8), Theme, About, Keys, Sample,
-    BrowseTab(usize), ShowOut(usize), Lock, Favorite, Hand, ImportXsd, Print, Break, NewTask, RunCommand(&'static str), StopJob, ResetPanels, Perspective(usize), Style(usize),
+    BrowseTab(usize), ShowOut(usize), Lock, Favorite, Hand, ImportXsd, Print, Break, NewTask, RunCommand(&'static str), StopJob, ResetPanels, Perspective(usize), Style(usize), Arrangement(usize),
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -45,12 +45,14 @@ pub enum Act {
 pub struct Config {
     pub dark: bool, pub snap: bool, pub grid: bool, pub minimap: bool, pub toolbox: bool, pub browser: bool, pub props: bool, pub output: bool,
     pub recent: Vec<PathBuf>, pub author: String, pub perspective: usize,
-    /// Estilo de la ventana, según `ui::STYLES`.
+    /// Color de la ventana, según `ui::STYLES`.
     pub style: usize,
+    /// Distribución, según `ui::LAYOUTS`. Sin elegir, cada color usa la que traía en la versión 1.0.
+    pub layout: Option<usize>,
 }
 impl Default for Config {
     fn default() -> Self {
-        Config { dark: false, snap: true, grid: true, minimap: true, toolbox: true, browser: true, props: true, output: true, recent: vec![], author: String::new(), perspective: 0, style: 0 }
+        Config { dark: false, snap: true, grid: true, minimap: true, toolbox: true, browser: true, props: true, output: true, recent: vec![], author: String::new(), perspective: 0, style: 0, layout: None }
     }
 }
 /// El proyecto que se usó la última vez; lo abre el asistente de IA si no se le indica otro.
@@ -148,6 +150,8 @@ impl App {
         let mut cfg: Config = if testing { Config::default() } else { home().and_then(|h| std::fs::read(h.join("config.json")).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default() };
         cfg.perspective = cfg.perspective.min(kinds::GROUPS.len());
         cfg.style = cfg.style.min(ui::STYLES.len() - 1);
+        // Desde aquí el color y la distribución se eligen por separado.
+        cfg.layout = Some(cfg.layout.unwrap_or(cfg.style).min(ui::LAYOUTS.len() - 1));
         let (m, first) = crate::sample::build();
         let mut a = App {
             base: m.clone(), disk: None, looked: 0.0, locks: HashMap::new(), job: None, job_out: vec![], ts: Default::default(), browse: 0, m, path: None, dirty: false, undo: vec![], redo: vec![], key: (String::new(), 0.0), tabs: vec![Tab::Start, Tab::Diagram(first)], tab: 1, views: HashMap::new(),
@@ -164,9 +168,11 @@ impl App {
         if let Some(v) = view { a.demo(ctx, &v) }
         a
     }
-    /// Aplica el estilo y el modo elegidos a la ventana y a su icono.
+    pub fn layout(&self) -> usize { self.cfg.layout.unwrap_or(0) }
+    /// Aplica el color, el modo y la distribución elegidos a la ventana y a su icono.
     fn look(&self, ctx: &egui::Context) {
         ui::apply_theme(ctx, self.cfg.style, self.cfg.dark);
+        ui::set_layout(ctx, self.layout());
         let i = small_spider(self.cfg.dark);
         ctx.send_viewport_cmd(egui::ViewportCommand::Icon(Some(std::sync::Arc::new(egui::IconData { width: i.width(), height: i.height(), rgba: i.into_raw() }))));
     }
@@ -188,6 +194,8 @@ impl App {
                 "select" => if let Some(e) = self.m.elements.values().find(|e| e.name == "Pedido").map(|e| e.id) { self.select_one(e); self.prop_tab = 1 },
                 "dark" => { self.cfg.dark = true; self.look(ctx) }
                 "cielo" => { self.cfg.style = 1; self.look(ctx) }
+                "jade" => { self.cfg.style = 2; self.look(ctx) }
+                "amplia" => { self.cfg.layout = Some(1); self.look(ctx) }
                 "newdiagram" => self.run(ctx, Act::NewDiagram(None)), "new" => self.run(ctx, Act::New), "about" => self.run(ctx, Act::About), "find" => self.find = Some(("pedido".into(), false)), "report" => self.run(ctx, Act::Report),
                 "layers" => self.run(ctx, Act::Layout(Arrange::Layers)),
                 _ => if let Some(n) = w.strip_prefix("ribbon").and_then(|n| n.parse().ok()) { self.ribbon = n } else if let Some(n) = w.strip_prefix("props").and_then(|n| n.parse().ok()) { self.prop_tab = n } else if let Some(n) = w.strip_prefix("browse").and_then(|n| n.parse().ok()) { self.browse = n },
@@ -616,6 +624,7 @@ impl App {
             Act::Perspective(i) => { self.cfg.perspective = i; self.save_config() }
             Act::Theme => { self.cfg.dark = !self.cfg.dark; self.look(ctx); self.save_config() }
             Act::Style(i) => { self.cfg.style = i; self.look(ctx); self.save_config() }
+            Act::Arrangement(i) => { self.cfg.layout = Some(i); self.look(ctx); self.save_config() }
             Act::About => self.dialog = Some(Dialog::About),
             Act::Keys => self.dialog = Some(Dialog::Keys),
         }
@@ -655,7 +664,7 @@ impl App {
         let p = pal(ui);
         let mut close = None;
         let mut go = None;
-        egui::Panel::top("tabs").exact_size(30.0).frame(egui::Frame::new().fill(p.tabs).inner_margin(egui::Margin { left: 4, right: 4, top: 3, bottom: 0 })).show_separator_line(false).show(ui, |ui| {
+        egui::Panel::top("tabs").exact_size(30.0).frame(egui::Frame::new().fill(if ui::compact(ui) { p.panel } else { p.tabs }).inner_margin(egui::Margin { left: 4, right: 4, top: 3, bottom: 0 })).show_separator_line(false).show(ui, |ui| {
             egui::ScrollArea::horizontal().scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
                 for (i, t) in self.tabs.iter().enumerate() {
@@ -686,8 +695,8 @@ impl App {
     fn path_bar(&mut self, ui: &mut Ui) {
         let Some(d) = self.current() else { return };
         let p = pal(ui);
-        // En Ámbar el lienzo empieza bajo las pestañas; estas órdenes están en la cinta.
-        if p.amber { return }
+        // En la compacta el lienzo empieza bajo las pestañas; estas órdenes están en la cinta.
+        if ui::compact(ui) { return }
         let mut act = None;
         egui::Panel::top("path").exact_size(26.0).frame(egui::Frame::new().fill(p.cap).inner_margin(egui::Margin::symmetric(8, 0))).show_separator_line(false).show(ui, |ui| ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;

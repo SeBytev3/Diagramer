@@ -2,6 +2,18 @@
 
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y las versiones siguen el [versionado semántico](https://semver.org/lang/es/).
 
+## [Sin publicar]
+
+### Añadido
+
+- Distribución de la ventana a elección, independiente del color: Compacta (una sola fila arriba) y Amplia (accesos rápidos arriba y pestañas debajo).
+- Tercer color, Jade, en claro y en oscuro.
+
+### Cambiado
+
+- El botón de modo muestra el que está activo: sol y «Modo claro», o luna y «Modo oscuro».
+- Los colores Ámbar y Cielo ya no imponen una distribución.
+
 ## [1.0.0] - 2026-12-30
 
 Primera versión publicada.
@@ -21,4 +33,5 @@ Primera versión publicada.
 - Servidor MCP con 30 herramientas para asistentes de IA.
 - Estilos Ámbar y Cielo, los dos con modo oscuro.
 
+[Sin publicar]: https://github.com/SeBytev3/Diagramer/compare/v1.0.0...HEAD
 [1.0.0]: https://github.com/SeBytev3/Diagramer/releases/tag/v1.0.0

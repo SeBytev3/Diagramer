@@ -17,12 +17,14 @@ impl B {
 }
 
 impl App {
-    /// Botones para elegir el estilo y el modo claro u oscuro.
+    /// Botones para elegir el color y el modo. El primero muestra el modo que está activo.
     fn styles(&self) -> Vec<B> {
-        let mut v = vec![big("moon", "Modo oscuro", "Cambia entre claro y oscuro", Act::Theme).on(self.cfg.dark)];
+        let mut v = vec![if self.cfg.dark { big("moon", "Modo oscuro", "El modo oscuro está activo; haz clic para pasar al claro", Act::Theme) } else { big("sun", "Modo claro", "El modo claro está activo; haz clic para pasar al oscuro", Act::Theme) }];
         v.extend(ui::STYLES.iter().enumerate().map(|(i, s)| low(s.1, s.0, s.2, Act::Style(i)).on(self.cfg.style == i)));
         v
     }
+    /// Botones para elegir cómo se reparte la parte de arriba de la ventana.
+    fn layouts(&self) -> Vec<B> { ui::LAYOUTS.iter().enumerate().map(|(i, s)| low(s.1, s.0, s.2, Act::Arrangement(i)).on(self.layout() == i)).collect() }
     pub fn groups(&self, tab: usize) -> Vec<(&'static str, Vec<B>)> {
         let dia = self.current().is_some();
         let some = !self.sel.is_empty();
@@ -36,6 +38,7 @@ impl App {
                 ("Explorar", vec![big("magnifying-glass", "Buscar", "Busca en el modelo y entre las órdenes (Ctrl+F)", Act::Find), low("folder-tree", "Explorador", "Muestra u oculta el árbol del proyecto", Act::TogglePanel(1)).on(c.browser), low("sliders", "Propiedades", "Muestra u oculta las propiedades", Act::TogglePanel(2)).on(c.props), low("toolbox", "Herramientas", "Muestra u oculta las figuras", Act::TogglePanel(0)).on(c.toolbox), low("rectangle-terminal", "Salida", "Notas, revisión, simulación y registro", Act::TogglePanel(3)).on(c.output), low("star", "Favoritos", "Lo que marcaste con una estrella", Act::BrowseTab(2)), low("magnifying-glass-chart", "Buscar con SQL", "Preguntas detalladas sobre el modelo", o(Tab::Query))]),
                 ("Colaborar", vec![big("comments", "Conversación", "Comentarios y revisiones de los elementos", o(Tab::Reviews)), low("share-nodes", "Compartir", "Trabajo en equipo e historial de versiones", o(Tab::Team)), low("calendar-days", "Calendario", "Tareas por fecha", o(Tab::Calendar)), low("robot", "Asistente de IA", "Conecta un asistente por MCP", o(Tab::Ai))]),
                 ("Estilo", self.styles()),
+                ("Distribución", self.layouts()),
                 ("Ayuda", vec![low("keyboard", "Atajos", "F1", Act::Keys), low("circle-question", "Acerca de", "", Act::About)]),
             ],
             1 => vec![
@@ -83,6 +86,7 @@ impl App {
                 ("Proyecto", vec![big("gear", "Datos del proyecto", "Nombre, autor, inicio y numeración", o(Tab::Setup)), low("users", "Personas", "", o(Tab::People)), low("book-open", "Glosario", "", o(Tab::Glossary)), low("palette", "Estereotipos", "", o(Tab::Stereos)), low("file-shield", "Auditoría", "", o(Tab::Audit)), low("share-nodes", "Compartir", "", o(Tab::Team)), low("robot", "Asistente de IA", "", o(Tab::Ai))]),
                 ("Paneles", vec![low("toolbox", "Herramientas", "", Act::TogglePanel(0)).on(c.toolbox), low("folder-tree", "Explorador", "", Act::TogglePanel(1)).on(c.browser), low("sliders", "Propiedades", "", Act::TogglePanel(2)).on(c.props), low("rectangle-terminal", "Salida", "", Act::TogglePanel(3)).on(c.output), low("arrows-rotate", "Mostrar todos", "Vuelve a la distribución inicial", Act::ResetPanels)]),
                 ("Estilo", self.styles()),
+                ("Distribución", self.layouts()),
                 ("Diagrama", vec![low("border-all", "Puntos guía", "", Act::TogglePanel(4)).on(c.grid), low("magnet", "Ajustar a la guía", "", Act::TogglePanel(5)).on(c.snap), low("map", "Mapa pequeño", "", Act::TogglePanel(6)).on(c.minimap)]),
             ],
         }
@@ -90,14 +94,14 @@ impl App {
 
     pub fn title_bar(&mut self, ui: &mut Ui) {
         let p = pal(ui);
-        if p.amber { return self.amber_bar(ui) }
+        if ui::compact(ui) { return self.compact_bar(ui) }
         let mut act = None;
         // Acceso rápido, nombre del proyecto y perspectiva.
         egui::Panel::top("title").exact_size(32.0).frame(egui::Frame::new().fill(p.bar).inner_margin(egui::Margin::symmetric(8, 0))).show_separator_line(false).show(ui, |ui| ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x = 3.0;
             let (r, _) = ui.allocate_exact_size(Vec2::splat(28.0), Sense::hover());
-            // Sobre la barra clara va negra dentro de un círculo; en oscuro va blanca y sin fondo.
-            if !self.cfg.dark { ui.painter().circle_filled(r.center(), 13.0, Color32::WHITE); }
+            // De día va negra dentro de un círculo; en oscuro va blanca y sin fondo.
+            if !self.cfg.dark { ui.painter().circle_filled(r.center(), 13.0, p.tile); }
             ui.painter().image(self.logo(), if self.cfg.dark { r } else { r.shrink(2.0) }, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
             ui.add_space(4.0);
             for (i, t, a, on) in [("file-plus", "Nuevo (Ctrl+N)", Act::New, true), ("folder-open", "Abrir (Ctrl+O)", Act::OpenFile, true), ("floppy-disk", "Guardar (Ctrl+S)", Act::Save, true), ("rotate-left", "Deshacer (Ctrl+Z)", Act::Undo, self.can_undo()), ("rotate-right", "Rehacer (Ctrl+Y)", Act::Redo, self.can_redo()), ("print", "Imprimir el diagrama", Act::Print, self.current().is_some())] {
@@ -112,7 +116,7 @@ impl App {
             ui.painter().text(mid, Align2::CENTER_CENTER, t.chars().take(70).collect::<String>(), FontId::proportional(13.0), p.bar_text);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let now = perspective(self.cfg.perspective);
-                let r = ui.menu_button(egui::RichText::new(format!("{now}  ▾")).color(p.bar_text).size(12.5), |ui| perspectives(ui, self.cfg.perspective, &mut act));
+                let r = ui.menu_button(egui::RichText::new(format!("{now}  ▾")).color(p.text).size(12.5), |ui| perspectives(ui, self.cfg.perspective, &mut act));
                 r.response.on_hover_text("Muestra solo los tipos de diagrama de un área");
             });
         }));
@@ -141,16 +145,16 @@ impl App {
         if let Some(a) = act { self.run(&ui.ctx().clone(), a) }
     }
 
-    /// Barra del estilo Ámbar: accesos, pestañas y buscador en una sola franja oscura.
-    fn amber_bar(&mut self, ui: &mut Ui) {
+    /// Barra de la distribución compacta: accesos, pestañas y buscador en una sola franja.
+    fn compact_bar(&mut self, ui: &mut Ui) {
         let p = pal(ui);
         let mut act = None;
         egui::Panel::top("title").exact_size(38.0).frame(egui::Frame::new().fill(p.bar).inner_margin(egui::Margin::symmetric(8, 0))).show_separator_line(false).show(ui, |ui| ui.horizontal_centered(|ui| {
             let w = ui.available_width();
             ui.spacing_mut().item_spacing.x = 4.0;
             let (r, _) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::hover());
-            // Negra sobre un recuadro crema; en oscuro, blanca y sin fondo.
-            if !self.cfg.dark { ui.painter().rect_filled(r.shrink(1.0), 6, Color32::from_rgb(236, 224, 202)); }
+            // Negra sobre un recuadro claro; en oscuro, blanca y sin fondo.
+            if !self.cfg.dark { ui.painter().rect_filled(r.shrink(1.0), 6, p.tile); }
             ui.painter().image(self.logo(), r.shrink(1.0), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
             let button = |ui: &mut Ui, i: &str, t: &str, on: bool| {
                 let (r, resp) = ui.allocate_exact_size(Vec2::splat(27.0), if on { Sense::click() } else { Sense::hover() });
