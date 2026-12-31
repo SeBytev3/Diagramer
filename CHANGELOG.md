@@ -4,6 +4,8 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ## [Sin publicar]
 
+## [1.1.0] - 2026-12-30
+
 ### Añadido
 
 - Distribución de la ventana a elección, independiente del color: Compacta (una sola fila arriba) y Amplia (accesos rápidos arriba y pestañas debajo).
@@ -22,7 +24,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 ### Corregido
 
 - Las cajas crecen cuando el asistente o un guion les agrega atributos, y corren lo que quede debajo. Ordenar un diagrama también corrige las que quedaron chicas.
-- Las líneas en ángulo recto rodean las demás cajas y no se montan una sobre otra.
+- Las líneas en ángulo recto rodean las demás cajas y, en diagramas de hasta 120 líneas, no se montan una sobre otra.
 - No se puede eliminar un paquete que contiene algo bloqueado, ni ordenar un diagrama bloqueado, ni cambiar las relaciones de un elemento bloqueado.
 - `modelo.mostrar` sin medidas crea cajas visibles, y `modelo.eliminar` elimina también lo que contiene un paquete.
 - En los diagramas de secuencia los mensajes ya no estiran las notas, y los enlaces a notas aparecen al crearlos.
@@ -48,5 +50,6 @@ Primera versión publicada.
 - Servidor MCP con 30 herramientas para asistentes de IA.
 - Estilos Ámbar y Cielo, los dos con modo oscuro.
 
-[Sin publicar]: https://github.com/SeBytev3/Diagramer/compare/v1.0.0...HEAD
+[Sin publicar]: https://github.com/SeBytev3/Diagramer/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/SeBytev3/Diagramer/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/SeBytev3/Diagramer/releases/tag/v1.0.0
