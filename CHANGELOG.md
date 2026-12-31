@@ -4,6 +4,10 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ## [Sin publicar]
 
+### Añadido
+
+- Compilación automática para Windows: cada versión publicada incluye el programa listo para descargar.
+
 ## [1.1.0] - 2026-12-30
 
 ### Añadido

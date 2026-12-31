@@ -1,0 +1,101 @@
+# Compila Diagramer para Windows y adjunta el programa a su Release.
+# Se ejecuta solo al publicar una etiqueta de versión (v1.2.3) y también a mano, para una etiqueta que ya existe.
+name: Release para Windows
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Etiqueta que se compila, por ejemplo v1.1.0
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  pruebas:
+    name: Pruebas
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --no-self-update && rustup default stable
+      - run: cargo test --locked
+
+  compilar:
+    name: Compilar
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      # Incluye las bibliotecas de C en el programa: funciona sin instalar nada más.
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
+      - name: Revisar que la etiqueta y la versión coincidan
+        run: |
+          $v = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"$' | Select-Object -First 1).Matches[0].Groups[1].Value
+          if ($env:TAG -ne "v$v") { throw "La etiqueta es $env:TAG, pero Cargo.toml dice $v." }
+          "VERSION=$v" >> $env:GITHUB_ENV
+      - run: rustup toolchain install stable --profile minimal --no-self-update && rustup default stable
+      - run: cargo build --release --locked
+      - name: Comprobar que el programa arranca y responde
+        run: |
+          $r = '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' | & target/release/diagramer.exe --mcp | ConvertFrom-Json
+          if ($r.result.serverInfo.version -ne $env:VERSION) { throw "El programa respondió la versión «$($r.result.serverInfo.version)»." }
+      - name: Empaquetar
+        run: |
+          $n = "Diagramer-$env:VERSION-windows-x64"
+          New-Item -ItemType Directory -Force "paquete/$n", salida | Out-Null
+          Copy-Item target/release/diagramer.exe "paquete/$n/Diagramer.exe"
+          Copy-Item README.md, CHANGELOG.md, LICENSE "paquete/$n"
+          Compress-Archive -Path "paquete/$n" -DestinationPath "salida/$n.zip"
+          $h = (Get-FileHash "salida/$n.zip" -Algorithm SHA256).Hash.ToLower()
+          [IO.File]::WriteAllText("$PWD/salida/$n.zip.sha256", "$h  $n.zip`n")
+          # Notas de esta versión, por si el Release todavía no existe.
+          $t = [IO.File]::ReadAllText("$PWD/CHANGELOG.md")
+          $m = [regex]::Match($t, "(?ms)^## \[$([regex]::Escape($env:VERSION))\][^\n]*\n(.*?)(?=^## \[|^\[[^\]]+\]: |\z)")
+          if (-not $m.Success) { throw "CHANGELOG.md no tiene la versión $env:VERSION." }
+          [IO.File]::WriteAllText("$PWD/salida/notas.md", $m.Groups[1].Value.Trim() + "`n")
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: salida/
+          if-no-files-found: error
+          retention-days: 7
+
+  publicar:
+    name: Adjuntar al Release
+    needs: [pruebas, compilar]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows
+          path: salida
+      - run: |
+          cd salida
+          sha256sum -c ./*.sha256
+          gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --verify-tag --title "Diagramer ${TAG#v}" --notes-file notas.md
+          gh release upload "$TAG" ./*.zip ./*.zip.sha256 --clobber
