@@ -33,18 +33,20 @@ fn code_and_back() {
     let (m, _) = sample::build();
     let ids: Vec<&Element> = ["Pedido", "Persona", "Pagable", "PagoTarjeta", "EstadoPedido", "Cliente"].iter().map(|n| m.elements.values().find(|e| e.name == *n && codegen::is_code(e)).unwrap()).collect();
     for (lang, ext) in codegen::LANGS { for e in &ids { let s = codegen::generate(&m, e, lang); assert!(s.contains(&codegen::ident(&e.name)), "{lang} {ext}"); } }
-    for lang in ["Java", "C#", "Python", "TypeScript"] {
+    for lang in ["Java", "C#", "Python", "TypeScript", "Kotlin", "Go", "Rust", "Visual Basic", "Delphi"] {
         let files: Vec<(String, String)> = ids.iter().map(|e| (format!("{}.{}", e.name, codegen::ext(lang)), codegen::generate(&m, e, lang))).collect();
         let mut n = Model::new("x");
         let r = n.root();
         let got = codegen::import_code(&mut n, &files, r);
         assert_eq!(got.len(), 6, "{lang}");
-        let f = |s: &str| n.elements.values().find(|e| e.name == s).unwrap();
+        let f = |s: &str| n.elements.values().find(|e| e.name == s).unwrap_or_else(|| panic!("{lang}: falta {s}"));
         assert!(f("Pedido").attrs.len() >= 3, "{lang} {:?}", f("Pedido").attrs);
         assert!(f("Pedido").ops.iter().any(|o| o.name.to_lowercase() == "agregar" && o.params.len() == 2), "{lang} {:?}", f("Pedido").ops);
         assert_eq!(f("EstadoPedido").attrs.len(), 4, "{lang}");
         assert_eq!(f("EstadoPedido").kind, "Enumeration");
-        assert!(n.connectors.values().any(|c| c.kind == "Generalization" && c.src == f("Cliente").id && c.dst == f("Persona").id), "{lang}");
+        assert_eq!(f("Pagable").kind, "Interface", "{lang}");
+        assert!(n.connectors.values().any(|c| c.kind == "Realization" && c.src == f("PagoTarjeta").id && c.dst == f("Pagable").id), "{lang}");
+        assert!(n.connectors.values().any(|c| c.kind == if *lang == *"Rust" { "DirectedAssociation" } else { "Generalization" } && c.src == f("Cliente").id && c.dst == f("Persona").id), "{lang}");
     }
 }
 #[test]
@@ -733,7 +735,24 @@ fn assistant_uses_every_tool() {
     go(&mut s, "import_sql", json!({"sql": "CREATE TABLE prestamo (id INTEGER PRIMARY KEY);"})).unwrap();
     assert!(go(&mut s, "generate_sql", json!({"engine": "PostgreSQL"})).unwrap().as_str().unwrap().contains("prestamo"));
     go(&mut s, "transform", json!({"target": "Tablas", "elements": [a, b]})).unwrap();
-    go(&mut s, "add_task", json!({"title": "Revisar", "element": a})).unwrap();
+    let t = n(go(&mut s, "add_task", json!({"title": "Revisar", "element": a})).unwrap());
+    go(&mut s, "update_task", json!({"id": t, "state": "En curso", "percent": 40, "days": 9})).unwrap();
+    let l = go(&mut s, "list_tasks", json!({"element": a})).unwrap();
+    assert_eq!((l[0]["title"].as_str(), l[0]["state"].as_str(), l[0]["percent"].as_u64(), l[0]["days"].as_u64()), (Some("Revisar"), Some("En curso"), Some(40), Some(9)));
+    go(&mut s, "delete_task", json!({"id": t})).unwrap();
+    assert!(go(&mut s, "delete_task", json!({"id": t})).is_err());
+    let c = e["relations"][0]["id"].as_u64().unwrap();
+    go(&mut s, "update_relation", json!({"id": c, "type": "Composition", "name": "contiene", "source_multiplicity": "1", "target_role": "obras"})).unwrap();
+    let x = &go(&mut s, "get_element", json!({"id": a})).unwrap()["relations"][0];
+    assert_eq!((x["type"].as_str(), x["name"].as_str(), x["source_multiplicity"].as_str(), x["target_multiplicity"].as_str(), x["target_role"].as_str()), (Some("Composition"), Some("contiene"), Some("1"), Some("0..*"), Some("obras")));
+    let z = go(&mut s, "move_in_diagram", json!({"diagram": g, "element": a, "x": 700, "y": 900})).unwrap();
+    assert_eq!((z["x"].as_f64(), z["y"].as_f64(), z["overlaps"].as_array().unwrap().len()), (Some(700.0), Some(900.0), 0));
+    go(&mut s, "remove_from_diagram", json!({"diagram": g, "elements": [r]})).unwrap();
+    assert!(go(&mut s, "get_element", json!({"id": r})).is_ok() && go(&mut s, "remove_from_diagram", json!({"diagram": g, "elements": [r]})).is_err());
+    go(&mut s, "update_diagram", json!({"id": g, "name": "Clases del dominio"})).unwrap();
+    go(&mut s, "update_package", json!({"id": p, "name": "Núcleo"})).unwrap();
+    let v = go(&mut s, "project_info", json!({})).unwrap();
+    assert!(v["diagrams"].as_array().unwrap().iter().any(|d| d["name"] == "Clases del dominio") && v["packages"].as_array().unwrap().iter().any(|d| d["path"].as_str().unwrap().ends_with("Núcleo")) && v["warning"].is_null());
     go(&mut s, "validate_model", json!({})).unwrap();
     go(&mut s, "run_script", json!({"code": "escribir(modelo.elementos('Class').length)"})).unwrap();
     for x in ["pdf", "docx", "html", "rtf", "xmi", "csv"] { let q = d.join(format!("doc.{x}")); go(&mut s, "export_document", json!({"path": q})).unwrap(); assert!(std::fs::metadata(&q).unwrap().len() > 100); assert!(go(&mut s, "export_document", json!({"path": q})).is_err()) }
@@ -786,14 +805,15 @@ fn color_mode_and_layout_change_from_the_ribbon() {
     let mut u = Ui::new();
     let state = |u: &Ui| (u.app.cfg.style, u.app.cfg.dark, u.app.layout());
     assert_eq!(state(&u), (0, false, 0), "se empieza como la versión 1.0");
-    let black = u.app.logo();
     let mut seen = std::collections::HashSet::new();
     let steps = [("Modo claro", (0, true, 0)), ("Cielo", (1, true, 0)), ("Modo oscuro", (1, false, 0)), ("Amplia", (1, false, 1)), ("Jade", (2, false, 1)), ("Modo claro", (2, true, 1)), ("Compacta", (2, true, 0)), ("Ámbar", (0, true, 0)), ("Modo oscuro", (0, false, 0))];
     for (b, want) in steps {
         let p = u.find(b);
         u.click(p);
         assert_eq!(state(&u), want, "{b}");
-        assert_eq!(u.app.logo() != black, want.1, "la araña cambia solo en modo oscuro");
+        u.app.art.borrow_mut().clear();
+        u.go(vec![]);
+        assert!(!u.app.art.borrow().is_empty() && u.app.art.borrow().keys().all(|k| k.1 == want.1), "la araña es blanca solo en modo oscuro");
         seen.insert(format!("{:?}", u.ctx.global_style().visuals.panel_fill));
     }
     assert_eq!(seen.len(), 6, "tres colores, claro y oscuro");
@@ -831,4 +851,465 @@ fn compact_bar_fits_in_a_narrow_window() {
     let p = u.find("Configurar");
     u.click(p);
     assert_eq!(u.app.ribbon, 9);
+}
+/// Vuelve a crear los iconos del programa desde el SVG: `cargo test make_icons -- --ignored`.
+#[test]
+#[ignore]
+fn make_icons() {
+    use crate::spider::{draw, Part};
+    let v: Vec<Vec<u8>> = [16, 20, 24, 32, 40, 48, 64, 96, 128, 256].iter().map(|s| { let mut o = std::io::Cursor::new(vec![]); draw(if *s < 128 { Part::Spider } else { Part::Full }, *s, false).write_to(&mut o, image::ImageFormat::Png).unwrap(); o.into_inner() }).collect();
+    // Un archivo .ico es una lista de imágenes PNG con su tamaño y su lugar.
+    let mut o: Vec<u8> = vec![0, 0, 1, 0, v.len() as u8, 0];
+    let mut at = 6 + 16 * v.len();
+    for p in &v {
+        let w = p[19];
+        o.extend([w, w, 0, 0, 1, 0, 32, 0]);
+        o.extend((p.len() as u32).to_le_bytes());
+        o.extend((at as u32).to_le_bytes());
+        at += p.len();
+    }
+    for p in v { o.extend(p) }
+    std::fs::write("assets/icon.ico", o).unwrap();
+    draw(Part::Full, 512, false).save("assets/spider.png").unwrap();
+}
+#[test]
+fn spider_is_sharp_at_any_size() {
+    use crate::spider::{draw, Part};
+    for part in [Part::Spider, Part::Full] { for px in [16, 28, 140, 420] { for white in [false, true] {
+        let i = draw(part, px, white);
+        assert_eq!((i.width(), i.height()), (px, px));
+        assert_eq!(i.get_pixel(0, 0)[3], 0, "sin fondo");
+        let seen = i.pixels().filter(|p| p[3] > 40).count() as f32 / (px * px) as f32;
+        assert!((0.08..0.8).contains(&seen), "{part:?} {px} {white}: {seen}");
+        if white { assert!(i.pixels().all(|p| p[0] == 255)) } else { assert!(i.pixels().any(|p| p[3] > 140 && p[0] < 90) && i.pixels().any(|p| p[3] > 140 && p[0] > 130), "trazo negro y cuerpo claro") }
+    } } }
+}
+
+// ---- Fallas que encontró la prueba completa del asistente ----
+fn server(dir: &std::path::Path) -> mcp::Server { let mut s = mcp::Server::new(None); ask(&mut s, "new_project", json!({"path": dir.join("p.dgm"), "name": "Prueba"})).unwrap(); s }
+fn id_of(v: Result<Value, String>) -> u64 { v.unwrap()["id"].as_u64().unwrap() }
+fn class(s: &mut mcp::Server, n: &str) -> u64 { id_of(ask(s, "create_element", json!({"type": "Class", "name": n}))) }
+fn rect_of(s: &mut mcp::Server, d: u64, e: u64) -> Rect {
+    let v = ask(s, "get_diagram", json!({"id": d})).unwrap();
+    let n = v["elements"].as_array().unwrap().iter().find(|n| n["id"] == e).unwrap().clone();
+    let f = |k: &str| n[k].as_f64().unwrap() as f32;
+    Rect::from_min_size(egui::pos2(f("x"), f("y")), vec2(f("w"), f("h")))
+}
+fn lock(s: &mut mcp::Server, i: u64) { let p = s.path.clone().unwrap(); let b = team::read(&p).unwrap(); let mut m = b.clone(); if let Some(e) = m.elements.get_mut(&i) { e.locked = true } if let Some(e) = m.packages.get_mut(&i) { e.locked = true } if let Some(e) = m.diagrams.get_mut(&i) { e.locked = true } team::save_merged(&p, &b, &m, "Ana", false).unwrap(); }
+#[test]
+fn boxes_grow_with_new_attributes() {
+    let d = scratch("crece");
+    let mut s = server(&d);
+    let (a, b) = (class(&mut s, "Arriba"), class(&mut s, "Abajo"));
+    let g = id_of(ask(&mut s, "create_diagram", json!({"type": "Class", "name": "D", "elements": [a, b]})));
+    ask(&mut s, "move_in_diagram", json!({"diagram": g, "element": a, "x": 100, "y": 100})).unwrap();
+    ask(&mut s, "move_in_diagram", json!({"diagram": g, "element": b, "x": 100, "y": 220})).unwrap();
+    let old = rect_of(&mut s, g, a);
+    let at: Vec<Value> = (0..9).map(|i| json!({"name": format!("atributo_{i}"), "type": "String"})).collect();
+    ask(&mut s, "update_element", json!({"id": a, "attributes": at})).unwrap();
+    let (x, y) = (rect_of(&mut s, g, a), rect_of(&mut s, g, b));
+    assert!(x.height() > old.height() + 80.0 && x.bottom() < y.top(), "{x:?} {y:?}");
+    let u = Ui::new();
+    let svg = report::diagram_scene(&u.ctx, &s.m, &s.m.diagrams[&g]).to_svg("D");
+    for i in 0..9 { assert!(svg.contains(&format!("atributo_{i}")), "se ve el atributo {i}") }
+    // Un diagrama dañado antes de este arreglo se corrige al ordenarlo.
+    s.m.diagrams.get_mut(&g).unwrap().nodes.iter_mut().for_each(|n| n.h = 40.0);
+    std::fs::write(s.path.as_ref().unwrap(), s.m.to_json()).unwrap();
+    ask(&mut s, "arrange_diagram", json!({"id": g})).unwrap();
+    assert_eq!(rect_of(&mut s, g, a).height(), x.height());
+    // Con el diagrama bloqueado no se toca, pero se avisa.
+    lock(&mut s, g);
+    let r = s.call("update_element", &json!({"id": b, "attributes": at})).unwrap();
+    assert!(r.len() == 2 && r[1]["text"].as_str().unwrap().contains("locked"));
+    std::fs::remove_dir_all(&d).unwrap();
+}
+#[test]
+fn lines_go_around_boxes() {
+    // Ningún tramo toca una caja ajena, en cuadrículas de varias medidas y con todas las parejas.
+    let u = Ui::new();
+    let size = App::sizer(&u.ctx);
+    for n in [3usize, 6, 9, 12] {
+        let mut m = Model::new("x");
+        let r = m.root();
+        let v: Vec<Id> = (0..n).map(|i| { let e = m.add_element("Class", &format!("C{i}"), r); m.elements.get_mut(&e).unwrap().attrs = vec![Attribute { name: "a".into(), ..Default::default() }; i % 4]; e }).collect();
+        for i in 0..n { for j in 0..i { m.add_connector("Composition", v[i], v[j]); } }
+        let d = codegen::diagram_for(&mut m, &v, r, "D", "Class", &size);
+        for st in [layout::Style::Grid, layout::Style::Layers, layout::Style::LayersH, layout::Style::Circle] {
+            layout::arrange(&mut m, d, st);
+            let g = &m.diagrams[&d];
+            let idx = crate::shapes::index(g);
+            for l in &g.links {
+                let c = &m.connectors[&l.conn];
+                let p = crate::shapes::path(&m, g, &idx, l).unwrap();
+                for o in g.nodes.iter().filter(|o| o.el != c.src && o.el != c.dst) { assert!(!crate::route::crosses(&p, crate::shapes::node_rect(o)), "{n} cajas: {} → {} pasa por {}: {p:?}", m.name_of(c.src), m.name_of(c.dst), m.name_of(o.el)) }
+                assert!(p.windows(2).all(|w| (w[0].x - w[1].x).abs() < 0.2 || (w[0].y - w[1].y).abs() < 0.2), "{p:?}");
+                for (e, q) in [(c.src, p[0]), (c.dst, *p.last().unwrap())] { let r = crate::shapes::node_rect(idx[&e]); assert!(r.expand(0.5).contains(q) && !r.shrink(0.5).contains(q), "sale del borde") }
+            }
+        }
+    }
+}
+#[test]
+fn locks_cannot_be_avoided() {
+    let d = scratch("candados");
+    let mut s = server(&d);
+    let p = id_of(ask(&mut s, "create_package", json!({"name": "P"})));
+    let q = id_of(ask(&mut s, "create_package", json!({"name": "Q", "parent": p})));
+    let a = id_of(ask(&mut s, "create_element", json!({"type": "Class", "name": "Fijo", "package": q})));
+    let b = class(&mut s, "Libre");
+    let c = class(&mut s, "Otro");
+    let g = id_of(ask(&mut s, "create_diagram", json!({"type": "Class", "name": "D", "elements": [a, b]})));
+    let l = id_of(ask(&mut s, "connect", json!({"type": "Association", "source": a, "target": b})));
+    lock(&mut s, a);
+    let e = ask(&mut s, "delete_item", json!({"id": p})).unwrap_err();
+    assert!(e.contains("Fijo"), "{e}");
+    assert!(s.m.elements.contains_key(&a) && s.m.packages.contains_key(&p));
+    for (t, x) in [("connect", json!({"type": "Association", "source": a, "target": c})), ("connect", json!({"type": "Association", "source": c, "target": a})), ("update_relation", json!({"id": l, "name": "x"})), ("delete_item", json!({"id": l})), ("update_element", json!({"id": a, "name": "x"})), ("run_script", json!({"code": "modelo.relacionar('Association', modelo.buscar('Fijo'), modelo.buscar('Otro'))"})), ("run_script", json!({"code": "modelo.eliminar(modelo.buscar('P'))"}))] { assert!(ask(&mut s, t, x.clone()).is_err(), "{t} {x}") }
+    lock(&mut s, g);
+    ask(&mut s, "project_info", json!({})).unwrap();
+    let before = s.m.clone();
+    let r = id_of(ask(&mut s, "create_element", json!({"type": "Requirement", "name": "R"})));
+    for (t, x) in [("arrange_diagram", json!({"id": g})), ("add_to_diagram", json!({"diagram": g, "elements": [c]})), ("remove_from_diagram", json!({"diagram": g, "elements": [b]})), ("move_in_diagram", json!({"diagram": g, "element": b, "x": 1})), ("update_diagram", json!({"id": g, "name": "x"})), ("delete_item", json!({"id": g})), ("delete_item", json!({"id": b})), ("add_requirement_link", json!({"element": a, "requirement": r}))] { let e = ask(&mut s, t, x.clone()).expect_err(t); assert!(e.contains("locked"), "{t}: {e}") }
+    assert_eq!(s.m.diagrams[&g], before.diagrams[&g]);
+    lock(&mut s, q);
+    for (t, x) in [("create_element", json!({"type": "Class", "name": "x", "package": q})), ("create_package", json!({"name": "x", "parent": q})), ("create_diagram", json!({"type": "Class", "name": "x", "package": q})), ("import_sql", json!({"sql": "CREATE TABLE x (id INTEGER);", "package": q})), ("update_element", json!({"id": c, "package": q})), ("update_package", json!({"id": q, "name": "x"})), ("run_script", json!({"code": "modelo.crearElemento('Class', 'x', modelo.buscar('Q'))"}))] { assert!(ask(&mut s, t, x).is_err(), "{t}") }
+    std::fs::remove_dir_all(&d).unwrap();
+}
+#[test]
+fn scripts_leave_visible_boxes() {
+    let d = scratch("guiones");
+    let mut s = server(&d);
+    ask(&mut s, "run_script", json!({"code": "const p=modelo.raiz();const d=modelo.crearDiagrama('Class','G',p);const v=['A','B'].map((n,i)=>{const c=modelo.crearElemento('Class',n,p);modelo.atributo(c,'uno','String');modelo.mostrar(d,c,50+i*300,60);return c});modelo.relacionar('Association',v[0],v[1])"})).unwrap();
+    let g = s.m.diagrams.values().next().unwrap();
+    assert!(g.nodes.len() == 2 && g.nodes.iter().all(|n| n.w > 100.0 && n.h > 40.0) && g.links.len() == 1, "{g:?}");
+    // Un proyecto que ya tenía cajas sin tamaño se ve bien al abrirlo.
+    let mut m = s.m.clone();
+    m.diagrams.values_mut().for_each(|g| g.nodes.iter_mut().for_each(|n| (n.w, n.h) = (0.0, 0.0)));
+    let f = d.join("viejo.dgm");
+    std::fs::write(&f, m.to_json()).unwrap();
+    let mut s = mcp::Server::new(Some(f));
+    assert!(s.m.diagrams.values().all(|g| g.nodes.iter().all(|n| n.w > 100.0 && n.h > 40.0)));
+    assert!(ask(&mut s, "project_info", json!({})).unwrap()["warning"].is_null());
+    std::fs::remove_dir_all(&d).unwrap();
+}
+#[test]
+fn sequence_keeps_notes_and_shows_their_links() {
+    let d = scratch("secuencia");
+    let mut s = server(&d);
+    let mut el = |t: &str, n: &str| id_of(ask(&mut s, "create_element", json!({"type": t, "name": n, "notes": "texto"})));
+    let (a, b, n) = (el("Lifeline", "Ana"), el("Lifeline", "Tienda"), el("Note", ""));
+    let g = id_of(ask(&mut s, "create_diagram", json!({"type": "Sequence", "name": "S", "elements": [a, b, n]})));
+    let h = rect_of(&mut s, g, n).height();
+    let ms: Vec<u64> = (0..12).map(|i| id_of(ask(&mut s, "connect", json!({"type": "Message", "source": a, "target": b, "name": format!("m{i}()"), "diagram": g})))).collect();
+    assert_eq!(rect_of(&mut s, g, n).height(), h, "la nota no se estira");
+    let end = s.m.connectors.values().map(|c| c.seq_y).fold(0.0, f32::max);
+    assert!(rect_of(&mut s, g, a).bottom() > end && rect_of(&mut s, g, b).bottom() > end);
+    let l = id_of(ask(&mut s, "connect", json!({"type": "NoteLink", "source": n, "target": a})));
+    assert!(s.m.diagrams[&g].links.iter().any(|x| x.conn == l), "el enlace a la nota se ve");
+    ask(&mut s, "update_relation", json!({"id": ms[11], "position": 1})).unwrap();
+    let mut v: Vec<&Connector> = s.m.connectors.values().filter(|c| c.seq_diagram == g).collect();
+    v.sort_by(|a, b| a.seq_y.total_cmp(&b.seq_y));
+    assert_eq!((v[0].id, v[1].id, v.len()), (ms[11], ms[0], 12));
+    assert!(ask(&mut s, "connect", json!({"type": "Message", "source": a, "target": b})).is_err(), "un mensaje necesita su diagrama");
+    std::fs::remove_dir_all(&d).unwrap();
+}
+#[test]
+fn assistant_rejects_wrong_data() {
+    let d = scratch("datos");
+    let mut s = server(&d);
+    let a = class(&mut s, "A");
+    let g = id_of(ask(&mut s, "create_diagram", json!({"type": "Class", "name": "D", "elements": [a]})));
+    let t = id_of(ask(&mut s, "add_task", json!({"title": "T"})));
+    let p = id_of(ask(&mut s, "create_package", json!({"name": "P"})));
+    let old = s.m.to_json();
+    for (t, x) in [
+        ("create_element", json!({"type": "Class", "name": ""})), ("create_element", json!({"type": "Class", "name": "  "})), ("create_element", json!({"type": "Class"})), ("create_package", json!({"name": ""})), ("create_diagram", json!({"type": "Class", "name": ""})), ("update_element", json!({"id": a, "name": ""})), ("update_diagram", json!({"id": g, "name": ""})), ("update_package", json!({"id": p, "name": " "})), ("add_task", json!({"title": ""})),
+        ("update_element", json!({"id": a, "status": "Inventado"})), ("update_element", json!({"id": a, "priority": "Urgentísima"})), ("arrange_diagram", json!({"id": g, "style": "espiral"})), ("add_task", json!({"title": "x", "kind": "Nada"})), ("update_task", json!({"id": t, "state": "Nada"})), ("update_task", json!({"id": t, "percent": 101})), ("diagram_to_text", json!({"id": g, "format": "nada"})), ("search", json!({"text": "", "type": "Nada"})), ("list_types", json!({"diagram_type": "Nada"})),
+        ("add_to_diagram", json!({"diagram": g, "elements": [99999]})), ("create_diagram", json!({"type": "Class", "name": "x", "elements": [a, 99999]})), ("transform", json!({"target": "Java", "elements": [99999]})), ("add_task", json!({"title": "x", "element": 99999})), ("create_element", json!({"type": "Class", "name": "x", "package": 99999})), ("create_element", json!({"type": "Class", "name": "x", "package": "raíz"})), ("create_element", json!({"type": "Class", "name": "x", "diagram": 99999})), ("update_package", json!({"id": p, "parent": p})), ("move_in_diagram", json!({"diagram": g, "element": 99999, "x": 1})),
+        ("update_element", json!({"id": a, "attributes": [{"name": ""}]})), ("update_element", json!({"id": a, "attributes": [{"name": "x", "visibility": "secreta"}]})), ("update_element", json!({"id": a, "attributes": [{"name": "x", "tipo": "y"}]})), ("update_element", json!({"id": a, "attributes": "x"})), ("update_element", json!({"id": a, "nombre": "x"})), ("add_requirement_link", json!({"element": a, "requirement": a})), ("import_code", json!({"file_name": "x.rb", "code": "class A end"})),
+    ] { assert!(ask(&mut s, t, x.clone()).is_err(), "{t} {x}") }
+    assert_eq!(s.m.to_json(), old, "un error no cambia nada");
+    assert!(ask(&mut s, "import_code", json!({"file_name": "x.rb", "code": "x"})).unwrap_err().contains(".java"));
+    // Lo que se dibuja sin nombre sí puede no tenerlo.
+    for k in ["Note", "Initial", "Decision"] { ask(&mut s, "create_element", json!({"type": k, "name": ""})).unwrap(); }
+    std::fs::remove_dir_all(&d).unwrap();
+}
+#[test]
+fn missing_file_is_told_at_once() {
+    let d = scratch("falta");
+    let mut s = mcp::Server::new(Some(d.join("no-existe.dgm")));
+    let r = s.handle(&json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})).unwrap();
+    assert!(r["result"]["instructions"].as_str().unwrap().contains("no-existe.dgm"));
+    assert!(ask(&mut s, "project_info", json!({})).unwrap()["warning"].as_str().unwrap().contains("no-existe.dgm"));
+    assert!(ask(&mut s, "create_package", json!({"name": "x"})).unwrap_err().contains("no-existe.dgm"), "no se cambia algo que se perdería");
+    ask(&mut s, "new_project", json!({"path": d.join("si.dgm"), "name": "Sí"})).unwrap();
+    ask(&mut s, "create_package", json!({"name": "x"})).unwrap();
+    assert!(ask(&mut s, "project_info", json!({})).unwrap()["warning"].is_null());
+    let mut s = mcp::Server::new(None);
+    assert!(ask(&mut s, "project_info", json!({})).unwrap()["warning"].as_str().unwrap().contains("memory"));
+    std::fs::remove_dir_all(&d).unwrap();
+}
+/// Lee un archivo y lo resume: «Clase(-atributo: Tipo; +operación(param: Tipo): Tipo)» y las relaciones.
+fn read_code(file: &str, src: &str) -> String {
+    let mut m = Model::new("x");
+    let r = m.root();
+    let v = codegen::import_code(&mut m, &[(file.into(), src.into())], r);
+    let mut o: Vec<String> = v.iter().map(|i| { let e = &m.elements[i]; format!("{}{} {}({})", if e.is_abstract { "abstract " } else { "" }, e.kind, e.name, e.attrs.iter().map(|a| format!("{}{}{}", a.vis.sign(), a.name, if a.ty.is_empty() { String::new() } else { format!(": {}", a.ty) })).chain(e.ops.iter().map(|o| format!("{}{}", o.vis.sign(), o.signature()))).collect::<Vec<_>>().join("; ")) }).collect();
+    let mut c: Vec<String> = m.connectors.values().filter(|c| c.kind != "DirectedAssociation").map(|c| format!("{} {}>{}", c.kind, m.name_of(c.src), m.name_of(c.dst))).collect();
+    c.sort();
+    o.extend(c);
+    o.join("\n")
+}
+#[test]
+fn reads_handwritten_kotlin() {
+    assert_eq!(read_code("a.kt", r#"
+package tienda // comentario { raro
+import java.util.*
+interface Pagable { fun pagar(monto: Double): Boolean; val moneda: String }
+enum class Estado(val texto: String) { ABIERTO("a"), CERRADO("c"); fun esFinal() = this == CERRADO }
+data class Punto(val x: Int, val y: Int = 0)
+@Entity(name = "x")
+abstract class Base(protected val id: Long, nombre: String)
+class Pedido(
+    val numero: Int,
+    private var total: Double = 0.0,
+) : Base(1, "x"), Pagable {
+    private val lineas: MutableList<Map<String, Punto>> = mutableListOf()
+    var estado = Estado.ABIERTO
+        private set
+    override val moneda: String
+        get() = "USD"
+    init { println("hola }") }
+    override fun pagar(monto: Double): Boolean {
+        if (monto > 0) { return true }
+        return false
+    }
+    fun <T> buscar(clave: T, f: (Int) -> String): List<T>? = emptyList<T>()
+        .filter { true }
+    internal suspend fun enviar() = Unit
+    companion object { const val MAX = 10; fun crear(): Pedido = Pedido(1) }
+}
+fun suelta(a: Int) {}
+"#), "Interface Pagable(+moneda: String; +pagar(monto: Double): Boolean)\nEnumeration Estado(+ABIERTO; +CERRADO; +esFinal())\nClass Punto(+x: Int; +y: Int)\nabstract Class Base(#id: Long)\nClass Pedido(+numero: Int; -total: Double; -lineas: MutableList<Map<String, Punto>>; +estado: Estado; +moneda: String; +MAX: Int; +pagar(monto: Double): Boolean; +buscar(clave: T, f: (Int) -> String): List<T>?; ~enviar(); +crear(): Pedido)\nGeneralization Pedido>Base\nRealization Pedido>Pagable");
+}
+#[test]
+fn reads_handwritten_go() {
+    assert_eq!(read_code("a.go", r#"
+package tienda
+import "fmt"
+type Estado int
+const (
+	EstadoAbierto Estado = iota
+	EstadoCerrado
+)
+type (
+	Pagable interface {
+		Pagar(monto float64) (bool, error)
+	}
+	Base struct { ID int64 `json:"id"` }
+)
+// Pedido { no confunde
+type Pedido struct {
+	Base
+	Numero, Anio int
+	total  float64 `json:"total"`
+	Lineas []*Linea
+	datos  map[string]int
+	aviso  func(int) error
+}
+type Linea struct{ Cantidad int }
+func (p *Pedido) Pagar(monto float64) (bool, error) {
+	if monto > 0 { return true, nil }
+	fmt.Println("}")
+	return false, nil
+}
+func (p Pedido) sumar(a, b int, nombre string) int { return a + b }
+func suelta() {}
+"#), "Interface Pagable(+Pagar(monto: float64): bool, error)\nClass Base(+ID: int64)\nClass Pedido(+Numero: int; +Anio: int; -total: float64; +Lineas: []*Linea; -datos: map[string]int; -aviso: func(int)error; +Pagar(monto: float64): bool, error; -sumar(a: int, b: int, nombre: string): int)\nClass Linea(+Cantidad: int)\nEnumeration Estado(+Abierto; +Cerrado)\nGeneralization Pedido>Base\nRealization Pedido>Pagable");
+}
+#[test]
+fn reads_handwritten_rust() {
+    assert_eq!(read_code("a.rs", r#"
+use std::collections::HashMap;
+#[derive(Debug, Clone)]
+pub enum Estado { Abierto, Cerrado { motivo: String }, Otro(u8) }
+pub trait Pagable: Clone { fn pagar(&mut self, monto: f64) -> Result<bool, String>; fn nombre(&self) -> &'static str { "{" } }
+/// Pedido
+#[derive(Debug)]
+pub struct Pedido<'a, T: Clone> where T: Copy {
+    pub numero: u32,
+    pub(crate) datos: HashMap<String, Vec<T>>,
+    letra: char,
+    #[serde(skip)]
+    texto: &'a str,
+}
+pub struct Par(pub i32, String);
+struct Vacio;
+impl<'a, T: Clone> Pedido<'a, T> where T: Copy {
+    pub fn new(numero: u32) -> Self { let c = '{'; Self { numero } }
+    fn sumar(&self, a: i32, mut b: i32) -> i32 { a + b }
+}
+impl<'a, T: Clone> Pagable for Pedido<'a, T> { fn pagar(&mut self, monto: f64) -> Result<bool, String> { Ok(true) } }
+#[cfg(test)]
+mod tests { struct No; }
+"#), "Enumeration Estado(+Abierto; +Cerrado; +Otro)\nInterface Pagable(+pagar(monto: f64): Result<bool, String>; +nombre(): &str)\nClass Pedido(+numero: u32; ~datos: HashMap<String, Vec<T>>; -letra: char; -texto: &str; +new(numero: u32): Self; -sumar(a: i32, b: i32): i32; +pagar(monto: f64): Result<bool, String>)\nClass Par(+campo1: i32; -campo2: String)\nClass Vacio()\nRealization Pedido>Pagable");
+}
+#[test]
+fn reads_handwritten_basic() {
+    assert_eq!(read_code("a.vb", r#"
+Imports System
+Namespace Tienda
+Public Enum Estado
+    Abierto = 1 ' Class falsa
+    Cerrado
+End Enum
+Public Interface IPagable
+    Function Pagar(ByVal monto As Decimal) As Boolean
+    ReadOnly Property Moneda As String
+End Interface
+<Serializable()>
+Public MustInherit Class Base
+    Protected id As Long
+    Public MustOverride Sub Guardar()
+End Class
+Public Class Pedido
+    Inherits Base
+    Implements IPagable
+    Private _total As Decimal = 0D, _nota As String
+    Dim lineas As New List(Of String)
+    Public Const Max As Integer = 10
+    Public Property Numero As Integer
+    Public Property Total() As Decimal
+        Get
+            Return _total
+        End Get
+        Set(ByVal value As Decimal)
+            _total = value
+        End Set
+    End Property
+    Public ReadOnly Property Moneda As String Implements IPagable.Moneda
+        Get
+            Return "Class X"
+        End Get
+    End Property
+    Public Sub New(numero As Integer)
+        Dim x As Integer = 1
+    End Sub
+    Public Function Pagar(ByVal monto As Decimal, _
+        Optional nota As String = "a, b") As Boolean Implements IPagable.Pagar
+        If monto > 0 Then
+            Return True
+        End If
+    End Function
+    Friend Shared Sub Limpiar()
+    End Sub
+    Public Overrides Sub Guardar()
+    End Sub
+End Class
+End Namespace
+"#), "Enumeration Estado(+Abierto; +Cerrado)\nInterface IPagable(+Moneda: String; +Pagar(monto: Decimal): Boolean)\nabstract Class Base(#id: Long; +Guardar())\nClass Pedido(-_total: Decimal; -_nota: String; -lineas: List(Of String); +Max: Integer; +Numero: Integer; +Total: Decimal; +Moneda: String; +Pagar(monto: Decimal, nota: String): Boolean; ~Limpiar(); +Guardar())\nGeneralization Pedido>Base\nRealization Pedido>IPagable");
+}
+#[test]
+fn reads_handwritten_delphi() {
+    assert_eq!(read_code("a.pas", r#"
+unit Tienda;
+interface
+uses SysUtils, Classes;
+const Max = 10;
+type
+  TPedido = class; { adelantada }
+  TEstado = (Abierto, Cerrado);
+  IPagable = interface(IInterface)
+    ['{11111111-1111-1111-1111-111111111111}']
+    function Pagar(const Monto: Currency): Boolean;
+  end;
+  TBase = class abstract(TObject)
+  protected
+    FId: Int64;
+    procedure Guardar; virtual; abstract;
+  end;
+  TPedido = class(TBase, IPagable)
+  private
+    FTotal, FDescuento: Currency;
+    FLineas: TList<TPedido>;
+    function GetTotal: Currency;
+  public
+    Estado: TEstado;
+    constructor Create(ANumero: Integer);
+    destructor Destroy; override;
+    procedure Guardar; override;
+    function Pagar(const Monto: Currency): Boolean; overload;
+    class procedure Limpiar(A, B: Integer; var C: string); static;
+    property Total: Currency read GetTotal write FTotal;
+    property Items[Indice: Integer]: string read GetItem; default;
+  end;
+  TPunto = packed record X, Y: Integer; end;
+  TAviso = procedure(Sender: TObject) of object;
+var Unico: TPedido;
+implementation
+type TOculto = class end;
+end.
+"#), "Enumeration Estado(+Abierto; +Cerrado)\nInterface IPagable(+Pagar(Monto: Currency): Boolean)\nabstract Class Base(#FId: Int64; #Guardar())\nClass Pedido(-FDescuento: Currency; -FLineas: TList<Pedido>; +Estado: Estado; +Total: Currency; +Items: string; -GetTotal(): Currency; +Guardar(); +Pagar(Monto: Currency): Boolean; +Limpiar(A: Integer, B: Integer, C: string))\nClass Punto(+X: Integer; +Y: Integer)\nGeneralization Pedido>Base\nRealization Pedido>IPagable");
+}
+#[test]
+fn broken_code_does_not_hang() {
+    let good = ["class A(val b: Int { fun c(", "type A struct { b int\nfunc (", "pub struct A<T { b: Vec<", "Public Class A\nPublic Sub B(", "type TA = class(TB private F: ("];
+    for x in codegen::SOURCES { for g in good { for n in 0..=g.len() { let mut m = Model::new("x"); let r = m.root(); codegen::import_code(&mut m, &[(format!("a.{x}"), g[..n].to_string())], r); } } }
+}
+#[test]
+fn different_lines_do_not_overlap() {
+    // El caso del informe: seis clases en rejilla. Dos relaciones distintas no comparten tramo.
+    let u = Ui::new();
+    let mut m = Model::new("x");
+    let r = m.root();
+    let v: Vec<Id> = (0..6).map(|i| m.add_element("Class", &format!("C{i}"), r)).collect();
+    for (k, a, b) in [("Association", 0, 1), ("Composition", 3, 1), ("DirectedAssociation", 3, 2), ("Association", 4, 5), ("Dependency", 5, 0), ("Usage", 4, 1)] { m.add_connector(k, v[a], v[b]); }
+    let d = codegen::diagram_for(&mut m, &v, r, "D", "Class", App::sizer(&u.ctx));
+    for st in [layout::Style::Grid, layout::Style::Layers, layout::Style::LayersH, layout::Style::Circle] {
+        layout::arrange(&mut m, d, st);
+        let g = &m.diagrams[&d];
+        let idx = crate::shapes::index(g);
+        let p: Vec<_> = g.links.iter().map(|l| (l.conn, crate::shapes::path(&m, g, &idx, l).unwrap())).collect();
+        for i in 0..p.len() { for j in 0..i { let c = crate::route::clash(&p[i].1, &p[j].1); assert!(c < 1.0, "{} y {}: {c}\n{:?}\n{:?}", m.connectors[&p[i].0].kind, m.connectors[&p[j].0].kind, p[i].1, p[j].1) } }
+    }
+}
+#[test]
+fn big_diagrams_draw_fast() {
+    let u = Ui::new();
+    for (n, k) in [(40u64, 60u64), (150, 300)] {
+        let mut m = Model::new("x");
+        let r = m.root();
+        let v: Vec<Id> = (0..n).map(|i| m.add_element("Class", &format!("C{i}"), r)).collect();
+        for i in 0..k { let (a, b) = ((i * 7919) % n, (i * 104729 + 13) % n); if a != b { m.add_connector(if i % 2 == 0 { "Association" } else { "Dependency" }, v[a as usize], v[b as usize]); } }
+        let d = codegen::diagram_for(&mut m, &v, r, "D", "Class", App::sizer(&u.ctx));
+        layout::arrange(&mut m, d, layout::Style::Grid);
+        let t = std::time::Instant::now();
+        report::diagram_scene(&u.ctx, &m, &m.diagrams[&d]);
+        let one = t.elapsed();
+        let t = std::time::Instant::now();
+        report::diagram_scene(&u.ctx, &m, &m.diagrams[&d]);
+        println!("{n} cajas, {k} líneas: {one:?} la primera vez, {:?} después", t.elapsed());
+        assert!(one.as_secs() < 8, "{one:?}");
+    }
+}
+#[test]
+fn window_and_assistant_share_a_project() {
+    let d = scratch("juntos");
+    let mut s = server(&d);
+    let (a, b) = (class(&mut s, "Pedido"), class(&mut s, "Cliente"));
+    let g = id_of(ask(&mut s, "create_diagram", json!({"type": "Class", "name": "D", "elements": [a, b]})));
+    let mut u = Ui::new();
+    u.app.open_path(s.path.clone().unwrap());
+    // La ventana tiene un cambio sin guardar mientras el asistente escribe.
+    u.app.m.elements.get_mut(&b).unwrap().notes = "de la ventana".into();
+    u.app.dirty = true;
+    ask(&mut s, "update_element", json!({"id": a, "attributes": [{"name": "uno"}, {"name": "dos"}, {"name": "tres"}, {"name": "cuatro"}]})).unwrap();
+    let t = id_of(ask(&mut s, "create_element", json!({"type": "Class", "name": "Nuevo", "diagram": g})));
+    u.app.sync();
+    assert_eq!((u.app.m.elements[&a].attrs.len(), u.app.m.elements[&b].notes.as_str()), (4, "de la ventana"));
+    assert!(u.app.m.elements.contains_key(&t) && u.app.m.diagrams[&g] == s.m.diagrams[&g]);
+    let ctx = u.ctx.clone();
+    u.app.run(&ctx, Act::Save);
+    assert_eq!(ask(&mut s, "get_element", json!({"id": b})).unwrap()["notes"], "de la ventana");
+    assert!(ask(&mut s, "get_element", json!({"id": t})).is_ok());
+    std::fs::remove_dir_all(&d).unwrap();
 }

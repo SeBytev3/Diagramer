@@ -229,7 +229,7 @@ impl App {
             if ui.add(primary(ui, "Ejecutar")).clicked() {
                 let e = match self.focus_item { Some(Item::Element(i)) => i, _ => 0 };
                 match script::run(&self.m, &self.ts.code, e) {
-                    Ok((m, log)) => { let n = Model::diff(&self.m, &m).len(); self.ts.log = log; self.ts.log.push(format!("Terminó: {n} cambios en el modelo")); if m.to_json() != self.m.to_json() { self.snap(); self.m = m; self.restored() } }
+                    Ok((mut m, log)) => { crate::layout::settle(&self.m, &mut m, &Self::sizer(ui.ctx())); let n = Model::diff(&self.m, &m).len(); self.ts.log = log; self.ts.log.push(format!("Terminó: {n} cambios en el modelo")); if m.to_json() != self.m.to_json() { self.snap(); self.m = m; self.restored() } }
                     Err(e) => self.ts.log = e.lines().map(|l| l.to_string()).collect(),
                 }
             }

@@ -497,12 +497,20 @@ fn strip_comments(s: &str, line: &str) -> String {
 
 // ---------- Ingeniería inversa ----------
 
-#[derive(Default)]
-struct Found { name: String, kind: &'static str, abst: bool, attrs: Vec<Attribute>, ops: Vec<Operation>, sup: Vec<String> }
+#[derive(Default, Debug)]
+pub struct Found { pub name: String, pub kind: &'static str, pub abst: bool, pub attrs: Vec<Attribute>, pub ops: Vec<Operation>, pub sup: Vec<String> }
+
+/// Extensiones de código que se pueden importar.
+pub const SOURCES: &[&str] = &["java", "cs", "py", "ts", "tsx", "js", "h", "hpp", "cpp", "cc", "php", "kt", "go", "rs", "vb", "pas"];
 
 /// Lee clases de un archivo de código y las agrega al paquete.
 pub fn import_code(m: &mut Model, files: &[(String, String)], pkg: Id) -> Vec<Id> {
     let mut found: Vec<(Found, &'static str)> = vec![];
+    // En Go y Rust los métodos pueden estar en otro archivo que su tipo: se leen todos juntos.
+    let joined = |x: &str| files.iter().filter(|f| f.0.to_lowercase().ends_with(x)).map(|f| f.1.as_str()).collect::<Vec<_>>().join("\n");
+    found.extend(crate::reverse::go(&joined(".go")).into_iter().map(|f| (f, "Go")));
+    found.extend(crate::reverse::rust(&joined(".rs")).into_iter().map(|f| (f, "Rust")));
+    found.extend(crate::reverse::pascal(&files.iter().filter(|f| f.0.to_lowercase().ends_with(".pas")).map(|f| f.1.as_str()).collect::<Vec<_>>()).into_iter().map(|f| (f, "Delphi")));
     for (name, text) in files {
         let e = name.rsplit('.').next().unwrap_or("").to_lowercase();
         let (lang, list) = match e.as_str() {
@@ -513,7 +521,8 @@ pub fn import_code(m: &mut Model, files: &[(String, String)], pkg: Id) -> Vec<Id
             "js" => ("JavaScript", parse_braces(text, "ts")),
             "h" | "hpp" | "cpp" | "cc" => ("C++", parse_braces(text, "cpp")),
             "php" => ("PHP", parse_braces(text, "php")),
-            "kt" => ("Kotlin", parse_braces(text, "ts")),
+            "kt" => ("Kotlin", crate::reverse::kotlin(text)),
+            "vb" => ("Visual Basic", crate::reverse::basic(text)),
             _ => continue,
         };
         found.extend(list.into_iter().map(|f| (f, lang)));
@@ -713,6 +722,8 @@ fn parse_py(src: &str) -> Vec<Found> {
             f.attrs.push(Attribute { name: n.into(), ty: ty.trim_end_matches("| None").trim().into(), vis: vis(n), ..Default::default() })
         }
     }
+    // En Python una interfaz es una clase con todo por hacer.
+    for f in &mut out { if f.abst && f.attrs.is_empty() && !f.ops.is_empty() && f.ops.iter().all(|o| o.is_abstract) { f.kind = "Interface"; f.abst = false; for o in &mut f.ops { o.is_abstract = false } } }
     out
 }
 

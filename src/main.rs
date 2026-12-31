@@ -8,6 +8,8 @@ mod layout;
 mod model;
 mod panels;
 mod report;
+mod reverse;
+mod route;
 mod sample;
 mod scene;
 mod shapes;
@@ -23,6 +25,7 @@ mod team;
 mod ribbon;
 mod tools;
 mod sim;
+mod spider;
 #[cfg(test)]
 mod tests;
 mod ui;
@@ -47,7 +50,8 @@ fn main() -> eframe::Result {
         }
     }
     if ai { mcp::Server::new(file.or_else(app::last_project)).serve(); return Ok(()) }
-    let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/spider.png")).expect("icono");
+    let i = spider::draw(spider::Part::Spider, 256, false);
+    let icon = egui::IconData { width: i.width(), height: i.height(), rgba: i.into_raw() };
     let mut vp = egui::ViewportBuilder::default().with_title("Diagramer").with_inner_size([1440.0, 880.0]).with_min_inner_size([900.0, 560.0]).with_icon(icon);
     if shot.is_some() {
         vp = vp.with_active(false);

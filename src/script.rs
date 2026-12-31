@@ -43,7 +43,7 @@ const modelo={
  atributo(e,n,t,v){const a={name:n,ty:t||'',default:v||''};e.attrs.push(a);return a},
  operacion(e,n,r){const o={name:n,ret:r||'',params:[]};e.ops.push(o);return o},
  mostrar(d,e,x,y,w,h){d.nodes.push({el:__ref(e),x:x||40,y:y||40,w:w||0,h:h||0})},
- eliminar(x){const i=__ref(x);delete M.elements[i];delete M.packages[i];delete M.connectors[i];delete M.diagrams[i]}
+ eliminar(x){const i=__ref(x);for(const g of [M.elements,M.packages,M.diagrams])for(const h of Object.values(g))if(h.parent===i)modelo.eliminar(h);delete M.elements[i];delete M.packages[i];delete M.connectors[i];delete M.diagrams[i]}
 };
 "#;
 
@@ -63,7 +63,7 @@ pub fn run(m: &Model, src: &str, picked: Id) -> Result<(Model, Vec<String>), Str
     let mut out = Model::from_json(&js.eval("JSON.stringify(M)")?).map_err(|e| format!("El guion dejó datos que no son válidos. {e}"))?;
     out.baselines = bases;
     // Lo bloqueado no se toca, tampoco desde un guion.
-    if let Some(n) = m.elements.keys().chain(m.packages.keys()).chain(m.diagrams.keys()).filter(|i| m.is_locked(**i)).find(|i| m.elements.get(i) != out.elements.get(i) || m.packages.get(i) != out.packages.get(i) || m.diagrams.get(i) != out.diagrams.get(i)) { return Err(format!("«{}» está bloqueado y el guion intentó cambiarlo.", m.name_of(*n))) }
+    if let Some(n) = m.lock_broken(&out) { return Err(format!("«{}» está bloqueado y el guion intentó cambiarlo.", m.name_of(n))) }
     let mut log = log;
     if !last.is_empty() && last != "[object Object]" { log.push(format!("= {last}")) }
     Ok((out, log))

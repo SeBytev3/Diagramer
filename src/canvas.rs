@@ -141,6 +141,8 @@ impl App {
         self.cv.rect = Some(rect);
         let resp = ui.allocate_rect(rect, Sense::click_and_drag());
         let ctx = ui.ctx().clone();
+        // Un guion antiguo pudo dejar cajas sin medida, que no se veían.
+        if self.m.diagrams.get(&did).is_some_and(|d| d.nodes.iter().any(|n| !(n.w > 0.0 && n.h > 0.0))) && !self.m.is_locked(did) { crate::layout::heal(&mut self.m, did, &Self::sizer(&ctx)) }
         if self.cv.fit || !self.views.contains_key(&did) { self.cv.fit = false; self.zoom_to_fit(&ctx, did) }
         let (pan, zoom) = self.views[&did];
         let mut v = View { origin: rect.min, pan, zoom };

@@ -5,6 +5,7 @@ use crate::model::*;
 use crate::scene::Scene;
 use crate::shapes;
 use crate::sim::Sim;
+use crate::spider::Part;
 use crate::ui::{self, bold, pal};
 use crate::{codegen, kinds, report, xmi};
 pub use crate::ribbon::RIBBON;
@@ -117,30 +118,14 @@ pub struct App {
     pub job_out: Vec<String>,
     pub ts: crate::tools::ToolState,
     pub browse: usize,
-    logo: [egui::TextureHandle; 2],
-    web: [egui::TextureHandle; 2],
+    /// La araña ya dibujada, por parte, color y medida en puntos de pantalla.
+    pub art: std::cell::RefCell<HashMap<(Part, bool, u32), egui::TextureHandle>>,
     shot: Option<(PathBuf, u32)>,
     quit: bool,
     saved_at: f64,
 }
 
-const SPIDER: &[u8] = include_bytes!("../assets/spider.png");
-const WEB: &[u8] = include_bytes!("../assets/spider-web.png");
-/// Lee la araña; para el modo oscuro se invierten los colores y el trazo queda blanco.
-fn spider(b: &[u8], white: bool) -> image::RgbaImage {
-    let mut i = image::load_from_memory(b).expect("imagen incluida").to_rgba8();
-    if white { image::imageops::invert(&mut i) }
-    i
-}
-/// La araña chica; blanca se aclara un poco más para que no se vea gris al reducirla.
-fn small_spider(white: bool) -> image::RgbaImage {
-    let mut i = spider(SPIDER, white);
-    if white { for p in i.pixels_mut() { for c in &mut p.0[..3] { *c = (255.0 * (*c as f32 / 255.0).powf(0.45)) as u8 } } }
-    i
-}
-fn load_png(ctx: &egui::Context, name: &str, i: image::RgbaImage) -> egui::TextureHandle {
-    ctx.load_texture(name, egui::ColorImage::from_rgba_unmultiplied([i.width() as usize, i.height() as usize], i.as_raw()), egui::TextureOptions { mipmap_mode: Some(egui::TextureFilter::Linear), ..egui::TextureOptions::LINEAR })
-}
+
 
 impl App {
     pub fn new(ctx: &egui::Context, shot: Option<PathBuf>, view: Option<String>, file: Option<PathBuf>) -> App {
@@ -158,7 +143,7 @@ impl App {
             cv: CanvasState { fit: true, ..Default::default() }, sel: vec![], sel_conn: None, focus_item: Some(Item::Diagram(first)), route: Route::Ortho, ribbon: 0, prop_tab: 0, out_tab: 0,
             sim: Sim::default(), issues: vec![], log: vec!["Listo. Este es un proyecto de ejemplo; puedes cambiarlo o crear uno nuevo.".into()], dialog: None, reveal: Some(first), tree_filter: String::new(), tree_rename: None,
             find: None, box_kind: None, box_filter: String::new(), vs: Default::default(), clip: None, toast: None, time: 0.0,
-            logo: [false, true].map(|w| load_png(ctx, "logo", small_spider(w))), web: [false, true].map(|w| load_png(ctx, "web", spider(WEB, w))),
+            art: Default::default(),
             shot: shot.map(|p| (p, 0)), quit: false, saved_at: 0.0, cfg,
         };
         a.issues = report::validate(&a.m);
@@ -173,12 +158,23 @@ impl App {
     fn look(&self, ctx: &egui::Context) {
         ui::apply_theme(ctx, self.cfg.style, self.cfg.dark);
         ui::set_layout(ctx, self.layout());
-        let i = small_spider(self.cfg.dark);
+        let i = crate::spider::draw(Part::Spider, (16.0 * ctx.pixels_per_point()).round() as u32, self.cfg.dark);
         ctx.send_viewport_cmd(egui::ViewportCommand::Icon(Some(std::sync::Arc::new(egui::IconData { width: i.width(), height: i.height(), rgba: i.into_raw() }))));
     }
-    /// La araña del encabezado y la que lleva telaraña, negras o blancas según el modo.
-    pub fn logo(&self) -> egui::TextureId { self.logo[self.cfg.dark as usize].id() }
-    pub fn web(&self) -> egui::TextureId { self.web[self.cfg.dark as usize].id() }
+    /// Pinta la araña, negra o blanca según el modo, con tantos puntos como ocupa en la pantalla.
+    pub fn paint_spider(&self, ui: &Ui, part: Part, r: Rect) {
+        let k = ui.ctx().pixels_per_point();
+        let px = (r.width() * k).round() as u32;
+        let mut art = self.art.borrow_mut();
+        // Al cambiar de pantalla o de ampliación, las medidas viejas ya no sirven.
+        if art.len() > 24 { art.clear() }
+        let t = art.entry((part, self.cfg.dark, px)).or_insert_with(|| {
+            let i = crate::spider::draw(part, px, self.cfg.dark);
+            ui.ctx().load_texture("araña", egui::ColorImage::from_rgba_unmultiplied([i.width() as usize, i.height() as usize], i.as_raw()), egui::TextureOptions::LINEAR)
+        });
+        let at = pos2((r.left() * k).round() / k, (r.top() * k).round() / k);
+        ui.painter().image(t.id(), Rect::from_min_size(at, Vec2::splat(px as f32 / k)), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+    }
     /// Abre una vista concreta; se usa para revisar cada pantalla con capturas.
     fn demo(&mut self, ctx: &egui::Context, v: &str) {
         for w in v.split(',') {
@@ -532,7 +528,7 @@ impl App {
                 let here: Vec<Id> = g.nodes.iter().map(|n| n.el).collect();
                 for c in self.m.connectors.values().filter(|c| c.seq_diagram == 0 && here.contains(&c.src) && here.contains(&c.dst)) { if !g.links.iter().any(|l| l.conn == c.id) { g.links.push(LinkView { conn: c.id, route: self.route, ..Default::default() }) } }
             },
-            Act::Layout(s) => if let Some(d) = did { self.snap(); crate::layout::arrange(&mut self.m, d, s); self.cv.fit = true } else { self.toast("Abre un diagrama primero") },
+            Act::Layout(s) => if let Some(d) = did { self.snap(); crate::layout::grow(&mut self.m, d, &|_| true, false, &Self::sizer(ctx)); crate::layout::arrange(&mut self.m, d, s); self.cv.fit = true } else { self.toast("Abre un diagrama primero") },
             Act::Fit => self.cv.fit = true,
             Act::Align(k) => self.with_nodes(2, |v| {
                 let r = shapes::node_rect(v[0]);
@@ -576,7 +572,7 @@ impl App {
             Act::ExportCsv => { let s = report::csv(&self.m); let n = self.m.name.clone(); self.export("Exportar lista", &n, "csv", s.into_bytes()) }
             Act::ImportCsv => if let Some((_, s)) = self.pick("Importar lista", "CSV", &["csv", "txt"]) { let p = self.target_package(); self.snap(); match report::import_csv(&mut self.m, &s, p) { Ok(v) => { self.focus_item = Some(Item::Package(p)); self.open(Tab::List); self.toast(format!("Se importaron {} elementos", v.len())) } Err(e) => { self.undo.pop(); self.toast(e) } } },
             Act::Report => self.dialog = Some(Dialog::Report { root: self.m.root(), format: 0, diagrams: true, details: true, glossary: true, management: true }),
-            Act::ImportCode => if let Some(v) = rfd::FileDialog::new().set_title("Importar código").add_filter("Código fuente", &["java", "cs", "py", "ts", "tsx", "js", "h", "hpp", "cpp", "cc", "php", "kt"]).pick_files() {
+            Act::ImportCode => if let Some(v) = rfd::FileDialog::new().set_title("Importar código").add_filter("Código fuente", &["java", "cs", "py", "ts", "tsx", "js", "h", "hpp", "cpp", "cc", "php", "kt", "go", "rs", "vb", "pas"]).pick_files() {
                 let files: Vec<(String, String)> = v.iter().filter_map(|p| Some((p.file_name()?.to_string_lossy().to_string(), xmi::read_text(p).ok()?))).collect();
                 let p = self.target_package();
                 self.snap();
@@ -877,7 +873,8 @@ impl App {
                 }
                 Dialog::About => {
                     ui.vertical_centered(|ui| {
-                        ui.add(egui::Image::new((self.web(), Vec2::splat(230.0))));
+                        let (r, _) = ui.allocate_exact_size(Vec2::splat(260.0), Sense::hover());
+                        self.paint_spider(ui, Part::Full, r);
                         ui.label(egui::RichText::new(concat!("Diagramer ", env!("CARGO_PKG_VERSION"))).font(bold(20.0)));
                         ui.label("Modelado visual libre: UML, BPMN, SysML, ArchiMate, requisitos, bases de datos y código.");
                         ui.label("Sin costo, sin registro y sin conexión. El código de la aplicación es libre (MIT).");

@@ -27,7 +27,7 @@ pub fn from_templates(name: &str, picks: &[bool]) -> Model {
     for (t, _) in TEMPLATES.iter().zip(picks).filter(|x| *x.1) { let p = m.add_package(t.2, r); m.add_diagram(t.1, t.0, p); }
     m
 }
-const STATES: [&str; 4] = ["Pendiente", "En curso", "Bloqueada", "Terminada"];
+pub const STATES: [&str; 4] = ["Pendiente", "En curso", "Bloqueada", "Terminada"];
 const RESULTS: &[&str] = &["Sin ejecutar", "Aprobada", "Fallida"];
 
 pub fn title(ui: &mut Ui, t: &str, sub: &str) {
@@ -104,8 +104,8 @@ impl App {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 ui.add_space(8.0);
-                let (r, _) = ui.allocate_exact_size(Vec2::splat(120.0), Sense::hover());
-                ui.painter().image(self.web(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+                let (r, _) = ui.allocate_exact_size(Vec2::splat(140.0), Sense::hover());
+                self.paint_spider(ui, crate::spider::Part::Full, r);
                 ui.add_space(20.0);
                 ui.vertical(|ui| {
                     ui.add_space(12.0);

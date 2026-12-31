@@ -505,6 +505,27 @@ impl Model {
         }
         false
     }
+    fn ids(&self) -> impl Iterator<Item = Id> + '_ { self.elements.keys().chain(self.packages.keys()).chain(self.diagrams.keys()).copied() }
+    fn parent_of(&self, i: Id) -> Option<Id> { self.elements.get(&i).map(|e| e.parent).or_else(|| self.packages.get(&i).map(|p| p.parent)).or_else(|| self.diagrams.get(&i).map(|d| d.parent)) }
+    /// Lo primero que esté bloqueado en `id` o dentro de él.
+    pub fn locked_inside(&self, id: Id) -> Option<Id> { self.ids().find(|i| self.is_locked(*i) && self.inside(*i, id)) }
+    /// Compara con `after` y devuelve algo bloqueado que se haya cambiado: su contenido, sus relaciones o lo que hay dentro.
+    pub fn lock_broken(&self, after: &Model) -> Option<Id> {
+        let locked: HashSet<Id> = self.ids().filter(|i| self.is_locked(*i)).collect();
+        if locked.is_empty() { return None }
+        let same = |i: &Id| self.elements.get(i) == after.elements.get(i) && self.packages.get(i) == after.packages.get(i) && self.diagrams.get(i) == after.diagrams.get(i);
+        let mut v: Vec<Id> = locked.iter().copied().filter(|i| !same(i)).collect();
+        v.sort();
+        if let Some(i) = v.first() { return Some(*i) }
+        for k in self.connectors.keys().chain(after.connectors.keys()) {
+            let (a, b) = (self.connectors.get(k), after.connectors.get(k));
+            if a == b { continue }
+            // Al borrar un elemento libre se van también sus relaciones, aunque la otra punta esté bloqueada.
+            if let (Some(a), None) = (a, b) { if !after.elements.contains_key(&a.src) || !after.elements.contains_key(&a.dst) || (a.seq_diagram != 0 && !after.diagrams.contains_key(&a.seq_diagram)) { continue } }
+            if let Some(i) = a.into_iter().chain(b).flat_map(|c| [c.src, c.dst]).find(|i| locked.contains(i)) { return Some(i) }
+        }
+        after.ids().filter(|i| after.parent_of(*i) != self.parent_of(*i)).filter_map(|i| after.parent_of(i)).find(|p| locked.contains(p))
+    }
     pub fn to_json(&self) -> String {
         serde_json::to_string_pretty(self).unwrap_or_default()
     }

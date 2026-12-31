@@ -102,7 +102,7 @@ impl App {
             let (r, _) = ui.allocate_exact_size(Vec2::splat(28.0), Sense::hover());
             // De día va negra dentro de un círculo; en oscuro va blanca y sin fondo.
             if !self.cfg.dark { ui.painter().circle_filled(r.center(), 13.0, p.tile); }
-            ui.painter().image(self.logo(), if self.cfg.dark { r } else { r.shrink(2.0) }, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+            self.paint_spider(ui, crate::spider::Part::Spider, if self.cfg.dark { r } else { r.shrink(2.5) });
             ui.add_space(4.0);
             for (i, t, a, on) in [("file-plus", "Nuevo (Ctrl+N)", Act::New, true), ("folder-open", "Abrir (Ctrl+O)", Act::OpenFile, true), ("floppy-disk", "Guardar (Ctrl+S)", Act::Save, true), ("rotate-left", "Deshacer (Ctrl+Z)", Act::Undo, self.can_undo()), ("rotate-right", "Rehacer (Ctrl+Y)", Act::Redo, self.can_redo()), ("print", "Imprimir el diagrama", Act::Print, self.current().is_some())] {
                 let (r, resp) = ui.allocate_exact_size(Vec2::splat(25.0), if on { Sense::click() } else { Sense::hover() });
@@ -155,7 +155,7 @@ impl App {
             let (r, _) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::hover());
             // Negra sobre un recuadro claro; en oscuro, blanca y sin fondo.
             if !self.cfg.dark { ui.painter().rect_filled(r.shrink(1.0), 6, p.tile); }
-            ui.painter().image(self.logo(), r.shrink(1.0), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+            self.paint_spider(ui, crate::spider::Part::Spider, if self.cfg.dark { r } else { r.shrink(2.0) });
             let button = |ui: &mut Ui, i: &str, t: &str, on: bool| {
                 let (r, resp) = ui.allocate_exact_size(Vec2::splat(27.0), if on { Sense::click() } else { Sense::hover() });
                 ui::mark(ui, t, r);

@@ -464,6 +464,76 @@ fn border(shape: Shape, r: Rect, to: Pos2) -> Pos2 {
     c + d * t.min(1.0)
 }
 
+/// Línea en ángulo recto más simple entre dos cajas, sin mirar lo que haya en medio.
+fn elbow(ra: Rect, rb: Rect, off: f32) -> Vec<Pos2> {
+    let v;
+    let gap_x = (rb.left() - ra.right()).max(ra.left() - rb.right());
+    let gap_y = (rb.top() - ra.bottom()).max(ra.top() - rb.bottom());
+    let (ca, cb) = (ra.center(), rb.center());
+    if gap_y >= gap_x {
+        let s = if cb.y > ca.y { 1.0 } else { -1.0 };
+        let y0 = if s > 0.0 { ra.bottom() } else { ra.top() };
+        let y1 = if s > 0.0 { rb.top() } else { rb.bottom() };
+        if (ca.x - cb.x).abs() < 3.0 { v = vec![pos2(cb.x + off, y0), pos2(cb.x + off, y1)] }
+        else { let my = (y0 + y1) / 2.0 + off; v = vec![pos2(ca.x + off, y0), pos2(ca.x + off, my), pos2(cb.x + off, my), pos2(cb.x + off, y1)] }
+    } else {
+        let s = if cb.x > ca.x { 1.0 } else { -1.0 };
+        let x0 = if s > 0.0 { ra.right() } else { ra.left() };
+        let x1 = if s > 0.0 { rb.left() } else { rb.right() };
+        if (ca.y - cb.y).abs() < 3.0 { v = vec![pos2(x0, cb.y + off), pos2(x1, cb.y + off)] }
+        else { let mx = (x0 + x1) / 2.0 + off; v = vec![pos2(x0, ca.y + off), pos2(mx, ca.y + off), pos2(mx, cb.y + off), pos2(x1, cb.y + off)] }
+    }
+    v
+}
+/// Separación de una línea entre las que unen los mismos dos elementos, para que no se tapen.
+fn twin(m: &Model, d: &Diagram, c: &Connector) -> f32 {
+    let mut twins: Vec<Id> = d.links.iter().filter(|o| !o.hidden).filter_map(|o| m.connectors.get(&o.conn))
+        .filter(|o| (o.src == c.src && o.dst == c.dst) || (o.src == c.dst && o.dst == c.src)).map(|o| o.id).collect();
+    twins.sort();
+    (twins.iter().position(|i| *i == c.id).unwrap_or(0) as f32 - (twins.len().max(1) - 1) as f32 / 2.0) * 20.0
+}
+type Plan = std::rc::Rc<HashMap<Id, Vec<Pos2>>>;
+thread_local! { static PLANS: std::cell::RefCell<HashMap<u64, Plan>> = std::cell::RefCell::new(HashMap::new()); }
+/// Caminos de todas las líneas en ángulo recto de un diagrama. Las que pasarían por detrás de otra caja la rodean,
+/// y las que se montarían sobre otra línea toman su propio carril.
+fn plan(m: &Model, d: &Diagram, idx: &NodeIndex) -> Plan {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for n in &d.nodes { (n.el, n.x.to_bits(), n.y.to_bits(), n.w.to_bits(), n.h.to_bits(), m.el(n.el).is_some_and(|e| kinds::is_container(&e.kind))).hash(&mut h) }
+    for l in d.links.iter().filter(|l| !l.hidden) { if let Some(c) = m.connectors.get(&l.conn) { (c.id, c.src, c.dst, &c.kind, l.route as u8, l.bends.iter().map(|b| (b.0.to_bits(), b.1.to_bits())).collect::<Vec<_>>()).hash(&mut h) } }
+    let key = h.finish();
+    if let Some(p) = PLANS.with(|p| p.borrow().get(&key).cloned()) { return p }
+    let walls: Vec<(Id, Rect)> = d.nodes.iter().filter(|n| n.w > 0.0 && n.h > 0.0 && m.el(n.el).is_some_and(|e| !kinds::is_container(&e.kind))).map(|n| (n.el, node_rect(n))).collect();
+    let mut todo: Vec<(&Connector, Rect, Rect, f32, Vec<Pos2>)> = vec![];
+    let mut done: Vec<(&Connector, Vec<Pos2>)> = vec![];
+    for l in d.links.iter().filter(|l| !l.hidden && l.route == Route::Ortho) {
+        let Some(c) = m.connectors.get(&l.conn) else { continue };
+        let (Some(a), Some(b)) = (idx.get(&c.src), idx.get(&c.dst)) else { continue };
+        if !l.bends.is_empty() { if let Some(p) = path(m, d, idx, l) { done.push((c, p)) } continue }
+        if c.src == c.dst { continue }
+        let (ra, rb, off) = (node_rect(a), node_rect(b), twin(m, d, c));
+        todo.push((c, ra, rb, off, elbow(ra, rb, off)));
+    }
+    // Las rectas y cortas primero: son las que mejor se leen donde están.
+    todo.sort_by(|a, b| { let f = |v: &[Pos2]| v.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>() + v.len() as f32 * 100.0; f(&a.4).total_cmp(&f(&b.4)).then(a.0.id.cmp(&b.0.id)) });
+    // En diagramas enormes solo se rodean cajas; separar además cada línea tardaría demasiado.
+    let fine = todo.len() <= 120;
+    let mut out = HashMap::new();
+    for (i, (c, ra, rb, off, v)) in todo.into_iter().enumerate() {
+        let near = ra.union(rb).expand(300.0);
+        let wall: Vec<Rect> = walls.iter().filter(|w| w.0 != c.src && w.0 != c.dst && near.intersects(w.1) && !w.1.intersects(ra) && !w.1.intersects(rb)).map(|w| w.1).collect();
+        // Varias herencias o partes hacia el mismo elemento sí pueden juntarse, como un árbol.
+        let others: Vec<&[Pos2]> = if fine { done.iter().filter(|o| !(o.0.kind == c.kind && (o.0.dst == c.dst || o.0.src == c.src))).map(|o| o.1.as_slice()).collect() } else { vec![] };
+        let bad = wall.iter().any(|r| crate::route::crosses(&v, r.expand(2.0))) || others.iter().any(|o| crate::route::clash(&v, o) > 0.0);
+        let p = if bad && !ra.intersects(rb) { crate::route::around(ra, rb, &wall, off, [20.0, 26.0, 14.0][i % 3], &others).unwrap_or(v) } else { v };
+        done.push((c, p.clone()));
+        out.insert(c.id, p);
+    }
+    let out = std::rc::Rc::new(out);
+    PLANS.with(|p| { let mut p = p.borrow_mut(); if p.len() > 60 { p.clear() } p.insert(key, out.clone()) });
+    out
+}
+
 pub fn path(m: &Model, d: &Diagram, idx: &NodeIndex, l: &LinkView) -> Option<Vec<Pos2>> {
     let c = m.connectors.get(&l.conn)?;
     let (a, b) = (idx.get(&c.src)?, idx.get(&c.dst)?);
@@ -478,17 +548,16 @@ pub fn path(m: &Model, d: &Diagram, idx: &NodeIndex, l: &LinkView) -> Option<Vec
         return Some(vec![pos2(ra.center().x + 5.0 * s, y), pos2(rb.center().x - 5.0 * s, y)]);
     }
     let (sa, sb) = (kinds::kind(&m.elements.get(&c.src)?.kind).shape, kinds::kind(&m.elements.get(&c.dst)?.kind).shape);
+    // En un diagrama de secuencia, el enlace a un participante llega a su encabezado o a su línea, no al hueco que la rodea.
+    let slim = |r: Rect, s: Shape, o: Rect| if d.kind != "Sequence" || s != Shape::Lifeline { r } else if o.center().y <= r.top() + HEAD { Rect::from_min_size(r.min, vec2(r.width(), HEAD)) } else { Rect::from_center_size(pos2(r.center().x, o.center().y.clamp(r.top() + HEAD, r.bottom())), vec2(2.0, 2.0)) };
+    let (ra, rb) = (slim(ra, sa, rb), slim(rb, sb, ra));
     let bends: Vec<Pos2> = l.bends.iter().map(|p| pos2(p.0, p.1)).collect();
     if c.src == c.dst && bends.is_empty() {
         let (x, y) = (ra.right(), ra.top());
         return Some(vec![pos2(x, y + 22.0), pos2(x + 30.0, y + 22.0), pos2(x + 30.0, y - 20.0), pos2(x - 30.0, y - 20.0), pos2(x - 30.0, y)]);
     }
     // Conectores repetidos entre los mismos elementos: se separan para que no se tapen.
-    let mut twins: Vec<Id> = d.links.iter().filter(|o| !o.hidden).filter_map(|o| m.connectors.get(&o.conn))
-        .filter(|o| (o.src == c.src && o.dst == c.dst) || (o.src == c.dst && o.dst == c.src)).map(|o| o.id).collect();
-    twins.sort();
-    let k = twins.iter().position(|i| *i == c.id).unwrap_or(0) as f32 - (twins.len().max(1) - 1) as f32 / 2.0;
-    let off = k * 20.0;
+    let off = twin(m, d, c);
     match l.route {
         Route::Direct | Route::Curve => {
             let dir = (rb.center() - ra.center()) * if c.src < c.dst { 1.0 } else { -1.0 };
@@ -506,22 +575,7 @@ pub fn path(m: &Model, d: &Diagram, idx: &NodeIndex, l: &LinkView) -> Option<Vec
         Route::Ortho => {
             let mut v;
             if bends.is_empty() {
-                let gap_x = (rb.left() - ra.right()).max(ra.left() - rb.right());
-                let gap_y = (rb.top() - ra.bottom()).max(ra.top() - rb.bottom());
-                let (ca, cb) = (ra.center(), rb.center());
-                if gap_y >= gap_x {
-                    let s = if cb.y > ca.y { 1.0 } else { -1.0 };
-                    let y0 = if s > 0.0 { ra.bottom() } else { ra.top() };
-                    let y1 = if s > 0.0 { rb.top() } else { rb.bottom() };
-                    if (ca.x - cb.x).abs() < 3.0 { v = vec![pos2(cb.x + off, y0), pos2(cb.x + off, y1)] }
-                    else { let my = (y0 + y1) / 2.0 + off; v = vec![pos2(ca.x + off, y0), pos2(ca.x + off, my), pos2(cb.x + off, my), pos2(cb.x + off, y1)] }
-                } else {
-                    let s = if cb.x > ca.x { 1.0 } else { -1.0 };
-                    let x0 = if s > 0.0 { ra.right() } else { ra.left() };
-                    let x1 = if s > 0.0 { rb.left() } else { rb.right() };
-                    if (ca.y - cb.y).abs() < 3.0 { v = vec![pos2(x0, cb.y + off), pos2(x1, cb.y + off)] }
-                    else { let mx = (x0 + x1) / 2.0 + off; v = vec![pos2(x0, ca.y + off), pos2(mx, ca.y + off), pos2(mx, cb.y + off), pos2(x1, cb.y + off)] }
-                }
+                v = if d.kind == "Sequence" { elbow(ra, rb, off) } else { plan(m, d, idx).get(&l.conn).cloned().unwrap_or_else(|| elbow(ra, rb, off)) };
             } else {
                 let side = |r: Rect, sh: Shape, to: Pos2| -> Pos2 {
                     if to.x > r.left() + 4.0 && to.x < r.right() - 4.0 && !matches!(sh, Shape::Diamond) { pos2(to.x, if to.y > r.center().y { r.bottom() } else { r.top() }) }

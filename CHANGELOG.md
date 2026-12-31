@@ -8,12 +8,26 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 - Distribución de la ventana a elección, independiente del color: Compacta (una sola fila arriba) y Amplia (accesos rápidos arriba y pestañas debajo).
 - Tercer color, Jade, en claro y en oscuro.
+- Ocho herramientas MCP: `update_relation`, `update_diagram`, `update_package`, `move_in_diagram`, `remove_from_diagram`, `list_tasks`, `update_task` y `delete_task`. Ya son 38.
+- Importación de código de Go, Rust, Visual Basic y Delphi.
 
 ### Cambiado
 
 - El botón de modo muestra el que está activo: sol y «Modo claro», o luna y «Modo oscuro».
 - Los colores Ámbar y Cielo ya no imponen una distribución.
 - En Cielo claro, la araña del encabezado va sobre un fondo azul en lugar de blanco.
+- Araña nueva, dibujada desde un archivo vectorial a la medida exacta de cada pantalla.
+- El servidor MCP rechaza, y explica, los nombres vacíos, los valores que no existen, los datos desconocidos y los números de elementos inexistentes.
+
+### Corregido
+
+- Las cajas crecen cuando el asistente o un guion les agrega atributos, y corren lo que quede debajo. Ordenar un diagrama también corrige las que quedaron chicas.
+- Las líneas en ángulo recto rodean las demás cajas y no se montan una sobre otra.
+- No se puede eliminar un paquete que contiene algo bloqueado, ni ordenar un diagrama bloqueado, ni cambiar las relaciones de un elemento bloqueado.
+- `modelo.mostrar` sin medidas crea cajas visibles, y `modelo.eliminar` elimina también lo que contiene un paquete.
+- En los diagramas de secuencia los mensajes ya no estiran las notas, y los enlaces a notas aparecen al crearlos.
+- Las clases de Kotlin se importan con su contenido.
+- Si el archivo indicado al iniciar el servidor MCP no se puede abrir, se avisa desde el principio y no se aceptan cambios que se perderían.
 
 ## [1.0.0] - 2026-12-30
 

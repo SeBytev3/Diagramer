@@ -127,3 +127,100 @@ fn sequence(m: &mut Model, did: Id) {
         for n in v { n.x = x; n.y = 60.0; n.h = (y - 30.0).max(200.0); x += n.w + 60.0 }
     }
 }
+
+// ---- Cajas y relaciones que siguen al modelo ----
+
+/// Mide lo que necesita un elemento para que se lea todo.
+pub type Sizer<'a> = &'a dyn Fn(&Element, &Node) -> (f32, f32);
+/// Figuras que esconden contenido si quedan chicas; las demás conservan la medida que les dieron.
+fn hides(e: &Element) -> bool { matches!(kinds::kind(&e.kind).shape, kinds::Shape::Class | kinds::Shape::Object | kinds::Shape::Note) }
+fn is_life(m: &Model, i: Id) -> bool { m.el(i).is_some_and(|e| kinds::kind(&e.kind).shape == kinds::Shape::Lifeline) }
+
+/// ¿Esta relación se dibuja en ese diagrama? En los de secuencia solo van sus mensajes y los enlaces a notas y marcos.
+pub fn shows(m: &Model, d: &Diagram, c: &Connector) -> bool {
+    if c.seq_diagram != 0 { return c.seq_diagram == d.id }
+    d.kind != "Sequence" || (!kinds::is_message(&c.kind) && (c.kind == "NoteLink" || [c.src, c.dst].iter().any(|i| !is_life(m, *i) && m.el(*i).is_some_and(|e| e.kind != "Actor"))))
+}
+/// Da medida a las cajas que quedaron sin ella.
+pub fn heal(m: &mut Model, did: Id, size: Sizer) {
+    let Some(d) = m.diagrams.get_mut(&did) else { return };
+    for n in d.nodes.iter_mut().filter(|n| !(n.w > 0.0 && n.h > 0.0)) {
+        if let Some(e) = m.elements.get(&n.el) { let (w, h) = size(e, n); if !(n.w > 0.0) { n.w = w } if !(n.h > 0.0) { n.h = h } }
+    }
+}
+/// Agranda las cajas cuyo contenido ya no cabe y corre lo que quede debajo o a la derecha.
+pub fn grow(m: &mut Model, did: Id, which: &dyn Fn(Id) -> bool, wide: bool, size: Sizer) {
+    let Some(mut g) = m.diagrams.get(&did).cloned() else { return };
+    let boxes: HashSet<Id> = g.nodes.iter().map(|n| n.el).filter(|i| m.el(*i).is_some_and(|e| kinds::is_container(&e.kind))).collect();
+    for i in 0..g.nodes.len() {
+        let Some(e) = m.el(g.nodes[i].el).filter(|e| which(e.id) && hides(e)) else { continue };
+        let (w, h) = size(e, &g.nodes[i]);
+        let (dw, dh) = (if wide { w - g.nodes[i].w } else { 0.0 }, h - g.nodes[i].h);
+        if dh > 0.5 { stretch(&mut g, i, dh, true, &boxes) }
+        if dw > 0.5 { stretch(&mut g, i, dw, false, &boxes) }
+    }
+    m.diagrams.insert(did, g);
+}
+fn stretch(g: &mut Diagram, i: usize, by: f32, down: bool, boxes: &HashSet<Id>) {
+    use crate::shapes::node_rect;
+    let old = node_rect(&g.nodes[i]);
+    let new = egui::Rect::from_min_max(old.min, old.max + if down { egui::vec2(0.0, by) } else { egui::vec2(by, 0.0) });
+    let push = g.nodes.iter().enumerate().any(|(j, n)| j != i && !boxes.contains(&n.el) && { let r = node_rect(n); new.expand(10.0).intersects(r) && !old.expand(1.0).intersects(r) });
+    let (edge, limit) = if down { (old.bottom(), new.bottom()) } else { (old.right(), new.right()) };
+    for (j, n) in g.nodes.iter_mut().enumerate() {
+        let r = node_rect(n);
+        let (from, to) = if down { (r.top(), r.bottom()) } else { (r.left(), r.right()) };
+        let (at, len) = if down { (&mut n.y, &mut n.h) } else { (&mut n.x, &mut n.w) };
+        if j == i { *len += by }
+        else if push && from >= edge - 1.0 { *at += by }
+        else if boxes.contains(&n.el) {
+            // Un marco crece con lo que tiene dentro.
+            if push && to > edge { *len += by } else if r.contains_rect(old) && to < limit + 12.0 { *len = limit + 12.0 - from }
+        }
+    }
+    if push { for b in g.links.iter_mut().flat_map(|l| &mut l.bends) { let v = if down { &mut b.1 } else { &mut b.0 }; if *v >= edge { *v += by } } }
+}
+/// Pone un mensaje al final de un diagrama de secuencia y alarga solo las líneas de vida.
+pub fn message(m: &mut Model, did: Id, conn: Id) {
+    let last = m.connectors.values().filter(|c| c.seq_diagram == did && c.id != conn).map(|c| c.seq_y).reduce(f32::max);
+    let life: HashSet<Id> = m.elements.keys().copied().filter(|i| is_life(m, *i)).collect();
+    let Some(d) = m.diagrams.get_mut(&did) else { return };
+    let top = d.nodes.iter().filter(|n| life.contains(&n.el)).map(|n| n.y).fold(60.0, f32::max);
+    let y = last.map(|y| y + 40.0).unwrap_or(top + crate::shapes::HEAD + 40.0);
+    if d.links.iter().all(|l| l.conn != conn) { d.links.push(LinkView { conn, route: Route::Ortho, ..Default::default() }) }
+    if d.kind == "Sequence" { for n in d.nodes.iter_mut().filter(|n| life.contains(&n.el)) { n.h = n.h.max(y + 50.0 - n.y) } }
+    if let Some(c) = m.connectors.get_mut(&conn) { c.seq_diagram = did; c.seq_y = y }
+}
+/// Después de un cambio hecho sin mirar los diagramas (asistente o guion), los deja mostrando lo que dice el modelo.
+/// Devuelve los diagramas bloqueados que no se pudieron ajustar.
+pub fn settle(before: &Model, m: &mut Model, size: Sizer) -> Vec<Id> {
+    let edited: HashSet<Id> = m.elements.values().filter(|e| before.el(e.id).is_some_and(|o| (&o.kind, &o.name, &o.stereotype, &o.notes, &o.attrs, &o.ops) != (&e.kind, &e.name, &e.stereotype, &e.notes, &e.attrs, &e.ops))).map(|e| e.id).collect();
+    // Un mensaje sin diagrama va al primero de secuencia que tenga sus dos puntas.
+    let loose: Vec<Connector> = m.connectors.values().filter(|c| c.seq_diagram == 0 && kinds::is_message(&c.kind) && !before.connectors.contains_key(&c.id)).cloned().collect();
+    for c in loose {
+        let d = m.diagrams.values().find(|d| d.kind == "Sequence" && !m.is_locked(d.id) && [c.src, c.dst].iter().all(|i| d.nodes.iter().any(|n| n.el == *i))).map(|d| d.id);
+        if let Some(d) = d { message(m, d, c.id) }
+    }
+    let mut stuck = vec![];
+    for did in m.diagrams.keys().copied().collect::<Vec<_>>() {
+        if m.is_locked(did) {
+            if m.diagrams[&did].nodes.iter().any(|n| edited.contains(&n.el) && m.el(n.el).is_some_and(|e| { let s = size(e, n); hides(e) && (s.0 > n.w + 0.5 || s.1 > n.h + 0.5) })) { stuck.push(did) }
+            continue;
+        }
+        heal(m, did, size);
+        if m.diagrams[&did].nodes.iter().any(|n| edited.contains(&n.el)) { grow(m, did, &|i| edited.contains(&i), true, size) }
+        let d = &m.diagrams[&did];
+        let here: HashSet<Id> = d.nodes.iter().map(|n| n.el).collect();
+        let was: HashSet<Id> = before.diagrams.get(&did).map(|d| d.nodes.iter().map(|n| n.el).collect()).unwrap_or_default();
+        let drawn: HashSet<Id> = d.links.iter().map(|l| l.conn).collect();
+        let add: Vec<LinkView> = m.connectors.values().filter(|c| here.contains(&c.src) && here.contains(&c.dst) && !drawn.contains(&c.id))
+            .filter(|c| !was.contains(&c.src) || !was.contains(&c.dst) || before.connectors.get(&c.id).is_none_or(|o| (o.src, o.dst) != (c.src, c.dst)))
+            .filter(|c| shows(m, d, c)).map(|c| LinkView { conn: c.id, route: Route::Ortho, ..Default::default() }).collect();
+        let gone: HashSet<Id> = drawn.into_iter().filter(|l| m.connectors.get(l).is_none_or(|c| !here.contains(&c.src) || !here.contains(&c.dst))).collect();
+        if add.is_empty() && gone.is_empty() { continue }
+        let d = m.diagrams.get_mut(&did).unwrap();
+        d.links.retain(|l| !gone.contains(&l.conn));
+        d.links.extend(add);
+    }
+    stuck
+}
